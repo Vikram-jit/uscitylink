@@ -2070,8 +2070,12 @@ export async function messageToDriver(
   r_message_id: string | null,
   url_upload_type?: string,
   isBroadcastMessage?: boolean,
+  // From the server (the send-message API as "System Generated"): no staff socket to read the open channel from
+  opts: { channelId?: string | null } = {},
 ) {
-  const findStaffActiveChannel = global.staffActiveChannel[socket?.user?.id!];
+  const staffChannel = global.staffActiveChannel[socket?.user?.id!];
+  const findStaffActiveChannel = { channelId: staffChannel?.channelId || opts.channelId || undefined };
+  const fromServer = !staffChannel?.channelId && !!opts.channelId;
 
   const findDriverSocket = global.driverOpenChat.find(
     (driver) => driver?.driverId === userId,
@@ -2250,7 +2254,8 @@ export async function messageToDriver(
   );
   //Return Message To Staff After Store
   Object.entries(global.staffOpenChat).forEach(([staffId, e]) => {
-    if (e.channelId === findStaffActiveChannel?.channelId) {
+    // A server send has no sender looking at the chat: only staff who have THIS driver's chat open see it live
+    if (e.channelId === findStaffActiveChannel?.channelId && (!fromServer || e.userId === userId)) {
       const isSocket = global.userSockets[staffId]; // Use staffId as the identifier
 
       if (isSocket) {
@@ -2261,6 +2266,7 @@ export async function messageToDriver(
       }
     }
   });
+  return message;
 }
 
 //Message To Driver
