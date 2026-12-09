@@ -25,6 +25,7 @@ export const navItems = [
   { key: 'equipment', title: 'Equipment', href: paths.compliance.equipment, icon: 'trailer', badge: false },
   { key: 'automation', title: 'Automation', href: paths.dashboard.automation, icon: 'robot', badge: false, matcher: { type: 'startsWith', href: paths.dashboard.automation } },
   { key: 'app_versions', title: 'App Versions', href: paths.dashboard.app_versions, icon: 'mobile', badge: false, adminOnly: true },
+  { key: 'reports', title: 'Reports', href: paths.dashboard.reports, icon: 'chart-bar', badge: false, adminOnly: true, matcher: { type: 'startsWith', href: paths.dashboard.reports } },
 
 
   // { key: 'error', title: 'Error', href: paths.errors.notFound, icon: 'x-square' },

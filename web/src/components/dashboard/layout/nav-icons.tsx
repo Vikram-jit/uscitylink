@@ -9,9 +9,10 @@ import { XSquare } from '@phosphor-icons/react/dist/ssr/XSquare';
 import { UsersFour } from '@phosphor-icons/react/dist/ssr/UsersFour';
 import { Truck } from '@phosphor-icons/react/dist/ssr/Truck';
 import { ToiletPaper } from '@phosphor-icons/react/dist/ssr/ToiletPaper';
-import { Broadcast, DeviceMobile, Package, Phone, Robot, Scales, Van } from '@phosphor-icons/react/dist/ssr';
+import { Broadcast, ChartBar, DeviceMobile, Package, Phone, Robot, Scales, Van } from '@phosphor-icons/react/dist/ssr';
 export const navIcons = {
   'chart-pie': ChartPieIcon,
+  'chart-bar': ChartBar,
   'gear-six': GearSixIcon,
   'plugs-connected': PlugsConnectedIcon,
   'x-square': XSquare,

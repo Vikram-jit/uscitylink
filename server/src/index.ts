@@ -32,6 +32,7 @@ import staffChatRoutes from "./routes/staff/staffChatRoutes";
 import staffGroupRoutes from "./routes/staff/groupRoutes";
 import automationRoutes from "./routes/automationRoutes";
 import appVersionRoutes from "./routes/appVersionRoutes";
+import reportRoutes from "./routes/reportRoutes";
 import callRoutes from "./routes/callRoutes";
 import tripRoutes from "./routes/tripRoutes";
 import loadRoutes from "./routes/loadRoutes";
@@ -128,6 +129,7 @@ const mountApi = (base: string, auth: typeof authRoutes) => {
   app.use(`${base}/staff/private/chat`, staffChatRoutes);
   app.use(`${base}/automation`, automationRoutes);
   app.use(`${base}/app-versions`, appVersionRoutes);
+  app.use(`${base}/reports`, reportRoutes);
   app.use(`${base}/calls`, callRoutes);
   app.use(`${base}/trips`, tripRoutes);
   app.use(`${base}/loads`, loadRoutes);
