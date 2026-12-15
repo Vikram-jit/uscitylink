@@ -84,6 +84,7 @@ class SecurityEntryDetail {
   String? security;
 
   SecurityEntryDelivery? delivery;
+  List<SecurityEntryImage> images = [];
 
   SecurityEntryDetail.fromJson(Map<String, dynamic> json) {
     id = json['id'];
@@ -132,8 +133,27 @@ class SecurityEntryDetail {
     delivery = json['delivery'] != null
         ? SecurityEntryDelivery.fromJson(json['delivery'])
         : null;
+    images = (json['images'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(SecurityEntryImage.fromJson)
+        .toList();
   }
 
   bool get hasTrailer => trailerId != null;
   bool get isLoaded => emptyLoaded == 'loaded';
+}
+
+/// A gate photo attached to an entry. [url] is a short-lived signed link.
+class SecurityEntryImage {
+  final int? id;
+  final String? url;
+  final String? fileName;
+
+  SecurityEntryImage({this.id, this.url, this.fileName});
+
+  factory SecurityEntryImage.fromJson(Map<String, dynamic> json) => SecurityEntryImage(
+        id: json['id'],
+        url: json['url'],
+        fileName: json['fileName'],
+      );
 }

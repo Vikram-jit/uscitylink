@@ -50,40 +50,75 @@ class VehicleInspectionFormController extends GetxController {
     fetchQuestions();
   }
 
-  void fetchFormData() {
-    loadingFormData.value = true;
-    _entryService.getFormData().then((response) {
-      trucks.value = response.data.trucks;
-      trailers.value = response.data.trailers;
-      drivers.value = response.data.drivers;
-      loadingFormData.value = false;
+  var loadingQuestions = false.obs;
 
-      if (initialTruckId != null) {
-        SecurityTruckModel? match;
-        for (final t in trucks) {
-          if (t.id == initialTruckId) {
-            match = t;
-            break;
-          }
-        }
-        if (match != null) selectTruck(match);
-      }
-    }).onError((error, stackTrace) {
+  /// Each part loads on its own and the saved copy shows first, so the form
+  /// opens straight away even on slow gate internet:
+  ///   1. trucks / trailers / drivers  2. checklist questions.
+  Future<void> fetchFormData() async {
+    final cached = await _entryService.cachedFormData();
+    if (cached != null) {
+      _applyLists(cached.trucks, cached.trailers, cached.drivers);
+    } else {
+      loadingFormData.value = true;
+    }
+    try {
+      final response = await _entryService.getFormData();
+      _applyLists(response.data.trucks, response.data.trailers, response.data.drivers);
+    } catch (error) {
+      if (cached == null) Utils.snackBar('Error', error.toString());
+    } finally {
       loadingFormData.value = false;
-      Utils.snackBar('Error', error.toString());
-    });
+    }
   }
 
-  void fetchQuestions() {
-    _inspectionService.getQuestions().then((response) {
-      truckQuestions.value = response.data.truckQuestions;
-      trailerQuestions.value = response.data.trailerQuestions;
-      for (final q in truckQuestions) {
-        truckAnswers[q] = null;
-      }
-    }).catchError((error) {
-      Utils.snackBar('Error', error.toString());
-    });
+  void _applyLists(List<SecurityTruckModel> t, List<SecurityTrailerModel> tr,
+      List<SecurityDriverModel> d) {
+    trucks.value = t;
+    trailers.value = tr;
+    drivers.value = d;
+    // Opened from a truck's page: pick that truck once it is in the list.
+    // A truck already picked is pointed at the fresh copy (odometer kept).
+    final wantId = selectedTruck.value?.id ?? initialTruckId;
+    if (wantId == null) return;
+    final match = trucks.firstWhereOrNull((x) => x.id == wantId);
+    if (match == null) return;
+    if (selectedTruck.value == null) {
+      selectTruck(match);
+    } else {
+      selectedTruck.value = match;
+    }
+    final trailerId = selectedTrailer.value?.id;
+    if (trailerId != null) {
+      selectedTrailer.value =
+          trailers.firstWhereOrNull((x) => x.id == trailerId) ?? selectedTrailer.value;
+    }
+  }
+
+  Future<void> fetchQuestions() async {
+    final cached = await _inspectionService.cachedQuestions();
+    if (cached != null) {
+      _applyQuestions(cached.truckQuestions, cached.trailerQuestions);
+    } else {
+      loadingQuestions.value = true;
+    }
+    try {
+      final response = await _inspectionService.getQuestions();
+      _applyQuestions(response.data.truckQuestions, response.data.trailerQuestions);
+    } catch (error) {
+      if (cached == null) Utils.snackBar('Error', error.toString());
+    } finally {
+      loadingQuestions.value = false;
+    }
+  }
+
+  /// Answers already tapped are kept when the fresh list replaces the saved one.
+  void _applyQuestions(List<String> truckQs, List<String> trailerQs) {
+    truckQuestions.value = truckQs;
+    trailerQuestions.value = trailerQs;
+    for (final q in truckQs) {
+      truckAnswers.putIfAbsent(q, () => null);
+    }
   }
 
   void selectTruck(SecurityTruckModel? truck) {

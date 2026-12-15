@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'security_responsive.dart';
 
 /// Compact single-row 2-choice toggle — label and two small pills share one
 /// line, instead of YesNoToggle's label-above-full-width-pills layout. Used
@@ -34,8 +35,9 @@ class CompactYesNoToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tablet = SecurityResponsive.isTablet(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: EdgeInsets.symmetric(vertical: tablet ? 8 : 6),
       child: Row(
         children: [
           Expanded(
@@ -59,22 +61,22 @@ class CompactYesNoToggle extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 10),
-          _pill(positiveLabel, positiveValue, positiveColor),
-          const SizedBox(width: 6),
-          _pill(negativeLabel, negativeValue, negativeColor),
+          _pill(positiveLabel, positiveValue, positiveColor, tablet),
+          SizedBox(width: tablet ? 10 : 6),
+          _pill(negativeLabel, negativeValue, negativeColor, tablet),
         ],
       ),
     );
   }
 
-  Widget _pill(String text, String pillValue, Color color) {
+  Widget _pill(String text, String pillValue, Color color, bool tablet) {
     final selected = value == pillValue;
     return InkWell(
       onTap: () => onChanged(pillValue),
       borderRadius: BorderRadius.circular(10),
       child: Container(
-        width: 52,
-        padding: const EdgeInsets.symmetric(vertical: 7),
+        width: tablet ? 72 : 52,
+        padding: EdgeInsets.symmetric(vertical: tablet ? 11 : 7),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: selected ? color.withOpacity(0.1) : const Color(0xFFF5F6FA),

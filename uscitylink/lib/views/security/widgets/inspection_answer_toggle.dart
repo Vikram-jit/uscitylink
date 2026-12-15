@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'security_responsive.dart';
 
 /// Icon-button OK/Problem toggle for vehicle inspection checklists — always
 /// tinted with its color (not flat gray) so the two options read at a glance
@@ -20,8 +21,9 @@ class InspectionAnswerToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tablet = SecurityResponsive.isTablet(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
+      padding: EdgeInsets.symmetric(vertical: tablet ? 7 : 5),
       child: Row(
         children: [
           Expanded(
@@ -37,23 +39,23 @@ class InspectionAnswerToggle extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 10),
-          _iconButton(Icons.check_rounded, 'ok', _okColor),
-          const SizedBox(width: 8),
-          _iconButton(Icons.priority_high_rounded, 'problem', _problemColor),
+          _iconButton(Icons.check_rounded, 'ok', _okColor, tablet),
+          SizedBox(width: tablet ? 12 : 8),
+          _iconButton(Icons.priority_high_rounded, 'problem', _problemColor, tablet),
         ],
       ),
     );
   }
 
-  Widget _iconButton(IconData icon, String v, Color color) {
+  Widget _iconButton(IconData icon, String v, Color color, bool tablet) {
     final selected = value == v;
     return InkWell(
       onTap: () => onChanged(v),
       borderRadius: BorderRadius.circular(10),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        width: 34,
-        height: 34,
+        width: tablet ? 44 : 34,
+        height: tablet ? 44 : 34,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: selected ? color : color.withOpacity(0.08),
@@ -63,7 +65,8 @@ class InspectionAnswerToggle extends StatelessWidget {
             width: 1.3,
           ),
         ),
-        child: Icon(icon, size: 17, color: selected ? Colors.white : color),
+        child: Icon(icon,
+            size: tablet ? 22 : 17, color: selected ? Colors.white : color),
       ),
     );
   }

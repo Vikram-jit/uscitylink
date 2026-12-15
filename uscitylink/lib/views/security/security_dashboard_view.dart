@@ -8,14 +8,16 @@ import 'package:uscitylink/utils/constant/colors.dart';
 import 'package:uscitylink/utils/theme/app_text.dart';
 import 'package:uscitylink/utils/theme/app_tokens.dart';
 import 'package:uscitylink/views/security/vehicle_inspection_form_view.dart';
+import 'entry_wizard/entry_wizard_view.dart';
+import 'entry_wizard/pending_entries_view.dart';
 import 'vehicle_entry_form_view.dart';
 import 'vehicle_entry_list_view.dart';
 import 'vehicle_inspection_vehicles_view.dart';
+import 'widgets/security_responsive.dart';
 
-const double _kKpiCardHeight = 132;
+const double _kKpiCardHeight = 150;
+const double _kKpiCardHeightTablet = 200;
 const double _kKpiOverlap = 40;
-const double _kKpiOverflow = _kKpiCardHeight - _kKpiOverlap;
-const double _kTabletMaxWidth = 760;
 
 class SecurityDashboardView extends StatefulWidget {
   const SecurityDashboardView({super.key});
@@ -42,11 +44,23 @@ class _SecurityDashboardViewState extends State<SecurityDashboardView> {
     return 'Good evening';
   }
 
+  /// Phones open the one-page full form; iPads keep the step-by-step screens.
+  void _openEntryForm(bool isTablet, VehicleEntryStatus status) {
+    Get.to(() => isTablet
+            ? EntryWizardView(status: status)
+            : VehicleEntryFormView(status: status))
+        ?.then((_) => _controller.getDashboard());
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isTablet = MediaQuery.of(context).size.shortestSide >= 600;
+    final isTablet = SecurityResponsive.isTablet(context);
+    // Taller KPI cards on tablets so the larger text still fits.
+    final kpiHeight = isTablet ? _kKpiCardHeightTablet : _kKpiCardHeight;
+    final kpiOverflow = kpiHeight - _kKpiOverlap;
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    return SecurityTabletScope(
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.light,
@@ -82,7 +96,7 @@ class _SecurityDashboardViewState extends State<SecurityDashboardView> {
                             isTablet: isTablet,
                             onLogout: _loginController.logOut,
                           ),
-                          const SizedBox(height: _kKpiOverflow),
+                          SizedBox(height: kpiOverflow),
                         ],
                       ),
                       Positioned(
@@ -92,37 +106,39 @@ class _SecurityDashboardViewState extends State<SecurityDashboardView> {
                         child: _ResponsiveContainer(
                           isTablet: isTablet,
                           child: SizedBox(
-                            height: _kKpiCardHeight,
+                            height: kpiHeight,
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 Expanded(
                                   child: _KpiCard(
+                                    isTablet: isTablet,
                                     icon: Icons.login_rounded,
-                                    label: 'Total Entries',
-                                    value: '${dashboard.totalEntries ?? 0}',
+                                    title: 'Entry',
+                                    count: dashboard.totalEntries ?? 0,
+                                    actionLabel: 'New Entry',
                                     gradient: const [
                                       Color(0xFF16A34A),
                                       Color(0xFF22C55E),
                                     ],
-                                    onTap: () => Get.to(() =>
-                                        const VehicleEntryFormView(
-                                            status: VehicleEntryStatus.entry)),
+                                    onTap: () => _openEntryForm(
+                                        isTablet, VehicleEntryStatus.entry),
                                   ),
                                 ),
-                                const SizedBox(width: 14),
+                                SizedBox(width: isTablet ? 20 : 14),
                                 Expanded(
                                   child: _KpiCard(
+                                    isTablet: isTablet,
                                     icon: Icons.logout_rounded,
-                                    label: 'Total Departures',
-                                    value: '${dashboard.totalDepartures ?? 0}',
+                                    title: 'Exit',
+                                    count: dashboard.totalDepartures ?? 0,
+                                    actionLabel: 'New Exit',
                                     gradient: const [
                                       Color(0xFFDC2626),
                                       Color(0xFFEF4444),
                                     ],
-                                    onTap: () => Get.to(() =>
-                                        const VehicleEntryFormView(
-                                            status: VehicleEntryStatus.depart)),
+                                    onTap: () => _openEntryForm(
+                                        isTablet, VehicleEntryStatus.depart),
                                   ),
                                 ),
                               ],
@@ -132,7 +148,11 @@ class _SecurityDashboardViewState extends State<SecurityDashboardView> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: _kKpiOverflow - 60),
+                  SizedBox(height: isTablet ? 28 : kpiOverflow - 60),
+                  _ResponsiveContainer(
+                    isTablet: isTablet,
+                    child: const PendingEntriesBanner(),
+                  ),
                   _ResponsiveContainer(
                       isTablet: isTablet,
                       child: ClipRRect(
@@ -155,17 +175,17 @@ class _SecurityDashboardViewState extends State<SecurityDashboardView> {
                                     child: Row(
                                       children: [
                                         Container(
-                                          width: 44,
-                                          height: 44,
+                                          width: isTablet ? 54 : 44,
+                                          height: isTablet ? 54 : 44,
                                           decoration: BoxDecoration(
                                             gradient: AppGradients.alertIcon,
                                             borderRadius: BorderRadius.circular(
                                                 AppRadii.sm),
                                           ),
-                                          child: const Icon(
+                                          child: Icon(
                                             Icons.priority_high_rounded,
                                             color: Colors.white,
-                                            size: 24,
+                                            size: isTablet ? 28 : 24,
                                           ),
                                         ),
                                         const SizedBox(width: AppSpacing.md),
@@ -216,10 +236,10 @@ class _SecurityDashboardViewState extends State<SecurityDashboardView> {
                                                   // ),
                                                   const SizedBox(
                                                       width: AppSpacing.xs),
-                                                  const Icon(
+                                                  Icon(
                                                     Icons.arrow_forward_rounded,
                                                     color: Colors.white,
-                                                    size: 15,
+                                                    size: isTablet ? 20 : 15,
                                                   ),
                                                 ],
                                               ),
@@ -235,7 +255,7 @@ class _SecurityDashboardViewState extends State<SecurityDashboardView> {
                           ),
                         ),
                       )),
-                  const SizedBox(height: 10),
+                  SizedBox(height: isTablet ? 24 : 10),
                   _ResponsiveContainer(
                     isTablet: isTablet,
                     child: Column(
@@ -245,7 +265,7 @@ class _SecurityDashboardViewState extends State<SecurityDashboardView> {
                           title: 'Quick Access',
                           subtitle: 'Gate activity tools',
                         ),
-                        const SizedBox(height: 10),
+                        SizedBox(height: isTablet ? 14 : 10),
                         _QuickAccessGroup(
                           isTablet: isTablet,
                           items: [
@@ -287,6 +307,7 @@ class _SecurityDashboardViewState extends State<SecurityDashboardView> {
           );
         }),
       ),
+    ),
     );
   }
 }
@@ -304,9 +325,11 @@ class _ResponsiveContainer extends StatelessWidget {
     return Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(
-            maxWidth: isTablet ? _kTabletMaxWidth : double.infinity),
+            maxWidth: isTablet
+                ? SecurityResponsive.contentMaxWidth
+                : double.infinity),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
+          padding: EdgeInsets.symmetric(horizontal: isTablet ? 28 : 20),
           child: child,
         ),
       ),
@@ -396,8 +419,8 @@ class _Header extends StatelessWidget {
                   ),
                   IconButton(
                     onPressed: onLogout,
-                    icon: const Icon(Icons.logout_rounded,
-                        color: Colors.white, size: 20),
+                    icon: Icon(Icons.logout_rounded,
+                        color: Colors.white, size: isTablet ? 26 : 20),
                     tooltip: 'Log Out',
                   ),
                 ],
@@ -421,31 +444,38 @@ class _Header extends StatelessWidget {
   }
 }
 
+/// Big Entry / Exit button (same as the web security dashboard's Entry and Exit tiles):
+/// shows the vehicle count and opens the entry or exit form.
 class _KpiCard extends StatelessWidget {
+  final bool isTablet;
   final IconData icon;
-  final String label;
-  final String value;
+  final String title;
+  final int count;
+  final String actionLabel;
   final List<Color> gradient;
   final VoidCallback? onTap;
 
   const _KpiCard({
+    this.isTablet = false,
     required this.icon,
-    required this.label,
-    required this.value,
+    required this.title,
+    required this.count,
+    required this.actionLabel,
     required this.gradient,
     this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final accent = gradient.first;
     return Material(
       color: Colors.transparent,
       borderRadius: BorderRadius.circular(20),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(20),
-        child: Container(
-          padding: const EdgeInsets.all(16),
+        child: Ink(
+          padding: EdgeInsets.all(isTablet ? 22 : 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
             gradient: LinearGradient(
@@ -462,45 +492,73 @@ class _KpiCard extends StatelessWidget {
             ],
           ),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.2),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(icon, color: Colors.white, size: 18),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+              Row(
                 children: [
-                  Text(
-                    value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.5,
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: isTablet ? 30 : 22,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.5,
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(0.85),
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
+                  Container(
+                    width: isTablet ? 48 : 34,
+                    height: isTablet ? 48 : 34,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
                     ),
+                    child: Icon(icon, color: accent, size: isTablet ? 26 : 18),
                   ),
                 ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '$count vehicles',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white.withOpacity(0.9),
+                  fontSize: isTablet ? 15 : 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding: EdgeInsets.symmetric(
+                    horizontal: isTablet ? 16 : 10, vertical: isTablet ? 11 : 8),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.add_rounded, color: accent, size: isTablet ? 22 : 17),
+                    SizedBox(width: isTablet ? 8 : 4),
+                    Expanded(
+                      child: Text(
+                        actionLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: accent,
+                          fontSize: isTablet ? 15 : 12.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    Icon(Icons.arrow_forward_rounded,
+                        color: accent, size: isTablet ? 20 : 16),
+                  ],
+                ),
               ),
             ],
           ),
@@ -579,13 +637,17 @@ class _QuickAccessGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (isTablet) {
-      return Row(
-        children: [
-          for (int i = 0; i < items.length; i++) ...[
-            if (i != 0) const SizedBox(width: 14),
-            Expanded(child: _card(items[i])),
+      // Equal-height cards in one row.
+      return IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (int i = 0; i < items.length; i++) ...[
+              if (i != 0) const SizedBox(width: 20),
+              Expanded(child: _card(items[i])),
+            ],
           ],
-        ],
+        ),
       );
     }
 
@@ -622,7 +684,7 @@ class _QuickAccessGroup extends StatelessWidget {
       onTap: item.onTap ?? () => _showComingSoon(item),
       borderRadius: BorderRadius.circular(20),
       child: Container(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(22),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(20),
@@ -642,13 +704,13 @@ class _QuickAccessGroup extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Container(
-                  width: 44,
-                  height: 44,
+                  width: 52,
+                  height: 52,
                   decoration: BoxDecoration(
                     color: item.iconColor.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Icon(item.icon, color: item.iconColor, size: 22),
+                  child: Icon(item.icon, color: item.iconColor, size: 26),
                 ),
                 if (item.badge != null) _badge(item.badge!),
               ],

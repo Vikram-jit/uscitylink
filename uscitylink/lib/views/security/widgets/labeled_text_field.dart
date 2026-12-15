@@ -44,6 +44,8 @@ class LabeledTextField extends StatelessWidget {
             hintText: hint,
             hintStyle: TextStyle(fontSize: 13.5, color: Colors.grey.shade500),
             border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
             isDense: true,
             contentPadding:
                 const EdgeInsets.symmetric(vertical: 12, horizontal: 12),

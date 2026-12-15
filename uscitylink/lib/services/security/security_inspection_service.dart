@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uscitylink/constant.dart';
 import 'package:uscitylink/data/network/network_api_service.dart';
 import 'package:uscitylink/data/response/api_response.dart';
@@ -10,12 +13,31 @@ import 'package:uscitylink/model/security/vehicle_inspection_list_item.dart';
 class SecurityInspectionService {
   final _apiService = NetworkApiService();
 
+  static const _questionsCacheKey = 'security_inspection_questions_v1';
+
+  /// Checklist questions saved from the last good load, or null. Lets the
+  /// inspection form show its checklist at once while the fresh list loads.
+  Future<InspectionQuestionsResponse?> cachedQuestions() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString(_questionsCacheKey);
+      if (cached == null) return null;
+      return InspectionQuestionsResponse.fromJson(jsonDecode(cached) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<ApiResponse<InspectionQuestionsResponse>> getQuestions() async {
     try {
       dynamic response =
           await _apiService.getApi('${Constant.url}/security/inspections/questions');
 
       if (response != null && response is Map<String, dynamic>) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_questionsCacheKey, jsonEncode(response['data']));
+        } catch (_) {}
         return ApiResponse<InspectionQuestionsResponse>(
           data: InspectionQuestionsResponse.fromJson(response['data']),
           message: response['message'] ?? 'Get Inspection Questions Successfully.',

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'security_responsive.dart';
 import 'section_card.dart';
 
 class ChoicePillOption {
@@ -30,6 +31,7 @@ class ChoicePills extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tablet = SecurityResponsive.isTablet(context);
     return FieldLabel(
       label: label,
       required: required,
@@ -37,20 +39,20 @@ class ChoicePills extends StatelessWidget {
         children: [
           for (int i = 0; i < options.length; i++) ...[
             if (i != 0) const SizedBox(width: 10),
-            Expanded(child: _pill(options[i])),
+            Expanded(child: _pill(options[i], tablet)),
           ],
         ],
       ),
     );
   }
 
-  Widget _pill(ChoicePillOption option) {
+  Widget _pill(ChoicePillOption option, bool tablet) {
     final selected = value == option.value;
     return InkWell(
       onTap: () => onChanged(option.value),
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: EdgeInsets.symmetric(vertical: tablet ? 14 : 10),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: selected ? option.color.withOpacity(0.1) : const Color(0xFFF5F6FA),

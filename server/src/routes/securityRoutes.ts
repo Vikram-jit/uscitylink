@@ -18,6 +18,8 @@ import {
   createInspection,
 } from "../controllers/securityInspectionController";
 import { autocomplete, placeDetails } from "../controllers/placesController";
+import { entryImageUpload, uploadEntryImage } from "../controllers/securityEntryImageController";
+import { voiceFillEntryStep } from "../controllers/securityVoiceController";
 
 const router = Router();
 
@@ -28,6 +30,8 @@ router.get("/dashboard", authMiddleware, getSecurityDashboard);
 router.get("/entries/form-data", authMiddleware, getEntryFormData);
 router.post("/entries/check-trailer-status", authMiddleware, checkTrailerStatus);
 router.get("/entries", authMiddleware, getEntries);
+router.post("/entries/images", authMiddleware, entryImageUpload, uploadEntryImage);
+router.post("/entries/voice", authMiddleware, voiceFillEntryStep);
 router.post("/entries", authMiddleware, createEntry);
 router.get("/entries/:id", authMiddleware, getEntryById);
 

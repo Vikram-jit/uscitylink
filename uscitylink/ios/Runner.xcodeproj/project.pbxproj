@@ -194,6 +194,7 @@
 				A81ECCA42737DAD2F2A4C887 /* FlutterFire: "flutterfire upload-crashlytics-symbols" */,
 				7C8180ABF52AED7501FC24F3 /* [CP] Embed Pods Frameworks */,
 				26ED9DE7E4829C2BC1C87FC9 /* [CP] Copy Pods Resources */,
+				E1D5F00D2B1C4A7E9F3C0001 /* Make missing dSYMs */,
 			);
 			buildRules = (
 			);
@@ -281,6 +282,21 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-Runner/Pods-Runner-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		E1D5F00D2B1C4A7E9F3C0001 /* Make missing dSYMs */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Make missing dSYMs";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 1;
+			shellPath = /bin/sh;
+			shellScript = "# App Store Connect wants a dSYM for every embedded framework. PDFium (pdfrx) and\n# objective_c (Dart native asset) ship without one, so build one from the binary;\n# it carries the UUID that App Store Connect checks.\nfor name in PDFium objective_c; do\n  bin=\"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/${name}.framework/${name}\"\n  out=\"${DWARF_DSYM_FOLDER_PATH}/${name}.framework.dSYM\"\n  if [ -f \"$bin\" ] && [ ! -d \"$out\" ]; then\n    xcrun dsymutil \"$bin\" -o \"$out\" 2>/dev/null || echo \"warning: could not make dSYM for ${name}\"\n  fi\ndone\n";
 			showEnvVarsInLog = 0;
 		};
 		3B06AD1E1E4923F5004D2608 /* Thin Binary */ = {

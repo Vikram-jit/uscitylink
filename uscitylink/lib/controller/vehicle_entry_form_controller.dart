@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -8,10 +9,27 @@ import 'package:uscitylink/model/security/security_trailer_model.dart';
 import 'package:uscitylink/model/security/security_truck_model.dart';
 import 'package:uscitylink/model/security/trailer_status_check_result.dart';
 import 'package:uscitylink/model/security/vehicle_entry_payload.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uscitylink/services/security/pending_entry_queue.dart';
+import 'package:uscitylink/services/security/security_entry_image_service.dart';
+import 'package:uuid/uuid.dart';
 import 'package:uscitylink/services/security/security_entry_service.dart';
 import 'package:uscitylink/utils/utils.dart';
 
 enum VehicleEntryStatus { entry, depart }
+
+enum EntryPhotoState { waiting, uploading, done, failed }
+
+/// One gate photo: uploads on its own, one after another, with progress 0.0–1.0.
+class EntryPhoto {
+  final File file;
+  final progress = 0.0.obs;
+  final state = EntryPhotoState.waiting.obs;
+  String? error;
+  Map<String, dynamic>? uploaded;
+
+  EntryPhoto(this.file);
+}
 
 extension VehicleEntryStatusX on VehicleEntryStatus {
   String get apiValue => this == VehicleEntryStatus.entry ? 'entry' : 'depart';
@@ -38,6 +56,61 @@ class VehicleEntryFormController extends GetxController {
   VehicleEntryFormController(this.status);
 
   final _entryService = SecurityEntryService();
+  final _imageService = SecurityEntryImageService();
+
+  // ---- Gate photos (optional) ----
+  final photos = <EntryPhoto>[].obs;
+  bool _uploadingQueue = false;
+
+  bool get photosUploading => photos.any((p) =>
+      p.state.value == EntryPhotoState.waiting || p.state.value == EntryPhotoState.uploading);
+
+  void addPhotos(List<File> files) {
+    if (files.isEmpty) return;
+    photos.addAll(files.map(EntryPhoto.new));
+    _runUploadQueue();
+  }
+
+  void removePhoto(EntryPhoto photo) {
+    // A photo that is mid-upload finishes in the background; it just won't be linked.
+    photos.remove(photo);
+  }
+
+  void retryPhoto(EntryPhoto photo) {
+    photo.state.value = EntryPhotoState.waiting;
+    photo.progress.value = 0;
+    photo.error = null;
+    photos.refresh();
+    _runUploadQueue();
+  }
+
+  /// Uploads waiting photos strictly one at a time.
+  Future<void> _runUploadQueue() async {
+    if (_uploadingQueue) return;
+    _uploadingQueue = true;
+    try {
+      while (true) {
+        final next = photos.firstWhereOrNull((p) => p.state.value == EntryPhotoState.waiting);
+        if (next == null) break;
+        next.state.value = EntryPhotoState.uploading;
+        next.progress.value = 0;
+        try {
+          next.uploaded = await _imageService.upload(
+            next.file,
+            onProgress: (v) => next.progress.value = v,
+          );
+          next.progress.value = 1;
+          next.state.value = EntryPhotoState.done;
+        } catch (e) {
+          next.error = e.toString().replaceFirst('Exception: ', '');
+          next.state.value = EntryPhotoState.failed;
+        }
+        photos.refresh();
+      }
+    } finally {
+      _uploadingQueue = false;
+    }
+  }
 
   var loadingFormData = false.obs;
   var submitting = false.obs;
@@ -109,17 +182,37 @@ class VehicleEntryFormController extends GetxController {
     fetchFormData();
   }
 
-  void fetchFormData() {
-    loadingFormData.value = true;
-    _entryService.getFormData().then((response) {
+  /// Shows the list saved on the phone at once, then swaps in the fresh list from
+  /// the server when it arrives, so the form never waits on the network to open.
+  Future<void> fetchFormData() async {
+    final cached = await _entryService.cachedFormData();
+    if (cached != null) {
+      trucks.value = cached.trucks;
+      trailers.value = cached.trailers;
+      drivers.value = cached.drivers;
+    } else {
+      loadingFormData.value = true;
+    }
+    try {
+      final response = await _entryService.getFormData();
       trucks.value = response.data.trucks;
       trailers.value = response.data.trailers;
       drivers.value = response.data.drivers;
+      // A truck/trailer picked from the saved list: point it at the fresh copy
+      // (the plate the guard may have edited is left alone).
+      final truckId = selectedTruck.value?.id;
+      if (truckId != null) {
+        selectedTruck.value = trucks.firstWhereOrNull((t) => t.id == truckId) ?? selectedTruck.value;
+      }
+      final trailerId = selectedTrailer.value?.id;
+      if (trailerId != null) {
+        selectedTrailer.value = trailers.firstWhereOrNull((t) => t.id == trailerId) ?? selectedTrailer.value;
+      }
+    } catch (error) {
+      if (cached == null) Utils.snackBar('Error', error.toString());
+    } finally {
       loadingFormData.value = false;
-    }).onError((error, stackTrace) {
-      loadingFormData.value = false;
-      Utils.snackBar('Error', error.toString());
-    });
+    }
   }
 
   void selectTruck(SecurityTruckModel? truck) {
@@ -321,15 +414,11 @@ class VehicleEntryFormController extends GetxController {
     return null;
   }
 
-  Future<bool> submit() async {
-    final error = validate();
-    if (error != null) {
-      Utils.snackBar('Missing Information', error);
-      return false;
-    }
-
-    submitting.value = true;
-    final payload = VehicleEntryPayload(
+  /// Everything the guard filled in, shaped for POST /security/entries.
+  VehicleEntryPayload buildPayload({List<Map<String, dynamic>> images = const [], String? clientRef}) {
+    return VehicleEntryPayload(
+      images: images,
+      clientRef: clientRef,
       status: status.apiValue,
       truckId: selectedTruck.value?.id,
       truckFuel: truckFuel.value,
@@ -374,6 +463,195 @@ class VehicleEntryFormController extends GetxController {
       deliveryDurationMinutes: isLoaded ? deliveryDurationMinutes.value : null,
       deliverAt: isLoaded ? deliverAt.value?.toIso8601String() : null,
       departureAt: isLoaded ? departureAt.value?.toIso8601String() : null,
+    );
+  }
+
+  // ---- Easy wizard support ----------------------------------------------------------
+
+  static const _lastGuardKey = 'security_last_guard';
+
+  /// The guard picked last time on this phone (the wizard skips the "Who are you?" step).
+  Future<String?> loadRememberedGuard() async {
+    final p = await SharedPreferences.getInstance();
+    final name = p.getString(_lastGuardKey);
+    if (name != null && kSecurityGuardOptions.contains(name)) {
+      selectedSecurity.value ??= name;
+      return name;
+    }
+    return null;
+  }
+
+  Future<void> rememberGuard(String name) async {
+    selectedSecurity.value = name;
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_lastGuardKey, name);
+  }
+
+  String get summaryLabel {
+    final parts = <String>[
+      if (selectedTruck.value?.number != null) 'Truck ${selectedTruck.value!.number}',
+      if (selectedTrailer.value?.number != null) 'Trailer ${selectedTrailer.value!.number}',
+    ];
+    return parts.isEmpty ? status.label : parts.join(' · ');
+  }
+
+  /// Saves the entry through the phone's send queue (works with no internet).
+  /// Photos already uploaded go along as keys; the rest are copied and uploaded later.
+  Future<(SendOutcome, String?)> submitViaQueue() async {
+    final error = validate();
+    if (error != null) return (SendOutcome.failed, error);
+    submitting.value = true;
+    try {
+      final uploaded = photos
+          .where((p) => p.state.value == EntryPhotoState.done && p.uploaded != null)
+          .map((p) => p.uploaded!)
+          .toList();
+      final local = photos
+          .where((p) => p.state.value != EntryPhotoState.done || p.uploaded == null)
+          .map((p) => p.file)
+          .toList();
+      final ref = const Uuid().v4();
+      return await PendingEntryQueue.to.submit(
+        ref: ref,
+        status: status.apiValue,
+        label: '${status.label} · $summaryLabel',
+        payload: buildPayload(clientRef: ref).toJson(),
+        uploadedPhotos: uploaded,
+        localPhotos: local,
+      );
+    } finally {
+      submitting.value = false;
+    }
+  }
+
+  /// Puts answers understood from the guard's voice into the form.
+  /// Returns the keys that were filled, so the screen can highlight them.
+  List<String> applyVoiceFields(Map<String, dynamic> f) {
+    final filled = <String>[];
+    void yn(String key, Rxn<String> rx) {
+      final v = f[key];
+      if (v == 'yes' || v == 'no') {
+        rx.value = v;
+        filled.add(key);
+      }
+    }
+
+    if (f['security'] is String && kSecurityGuardOptions.contains(f['security'])) {
+      rememberGuard(f['security']);
+      filled.add('security');
+    }
+    if (f['truckId'] != null) {
+      final t = trucks.firstWhereOrNull((t) => t.id == f['truckId']);
+      if (t != null) {
+        selectTruck(t);
+        filled.add('truckId');
+      }
+    }
+    if (f['truckFuel'] is String) {
+      truckFuel.value = f['truckFuel'];
+      filled.add('truckFuel');
+    }
+    yn('truckKeyAttached', truckKeyAttached);
+    yn('truckMatt', truckMatt);
+    yn('logBookStand', logBookStand);
+    yn('securityGuardInspect', securityGuardInspect);
+    if (f['hasTrailer'] == false) {
+      selectTrailer(null);
+      filled.add('hasTrailer');
+    }
+    if (f['trailerId'] != null) {
+      final t = trailers.firstWhereOrNull((t) => t.id == f['trailerId']);
+      if (t != null) {
+        selectTrailer(t);
+        filled.add('trailerId');
+      }
+    }
+    if (f['trailerFuel'] is String) {
+      trailerFuel.value = f['trailerFuel'];
+      filled.add('trailerFuel');
+    }
+    if (f['emptyLoaded'] == 'empty' || f['emptyLoaded'] == 'loaded') {
+      emptyLoaded.value = f['emptyLoaded'];
+      filled.add('emptyLoaded');
+    }
+    if (f['loadType'] == 'refer' || f['loadType'] == 'dry') {
+      loadType.value = f['loadType'];
+      filled.add('loadType');
+    }
+    if (f['setTemp'] is num) {
+      setTempController.text = _num(f['setTemp']);
+      filled.add('setTemp');
+    }
+    if (f['runningTemp'] is num) {
+      runningTempController.text = _num(f['runningTemp']);
+      filled.add('runningTemp');
+    }
+    yn('seal', seal);
+    yn('alartm', alartm);
+    yn('loadLocks', loadLocks);
+    yn('spareTyre', spareTyre);
+    yn('fireExt', fireExt);
+    yn('warningTriangles', warningTriangles);
+    yn('damage', damage);
+    if (f['damageDescription'] is String) {
+      damageDescriptionController.text = f['damageDescription'];
+      filled.add('damageDescription');
+    }
+    if (f['deliveryAddressText'] is String) {
+      deliveryAddressController.text = f['deliveryAddressText'];
+      filled.add('deliveryAddressText');
+    }
+    if (f['driverIds'] is List) {
+      final ids = (f['driverIds'] as List)
+          .map((e) => e is int ? e : int.tryParse('$e'))
+          .whereType<int>()
+          .where((id) => drivers.any((d) => d.id == id))
+          .toList();
+      if (ids.isNotEmpty) {
+        selectedDriverIds.value = {...selectedDriverIds, ...ids}.toList();
+        filled.add('driverIds');
+      }
+    }
+    yn('logBookOk', logBookOk);
+    if (f['logBookRemark'] is String) {
+      logBookRemark.value = f['logBookRemark'];
+      filled.add('logBookRemark');
+    }
+    yn('fuelCard', fuelCard);
+    if (f['fuelCardRemark'] is String) {
+      fuelCardRemarkController.text = f['fuelCardRemark'];
+      filled.add('fuelCardRemark');
+    }
+    return filled;
+  }
+
+  String _num(dynamic v) {
+    final d = (v as num).toDouble();
+    return d == d.roundToDouble() ? d.toInt().toString() : d.toString();
+  }
+
+  Future<bool> submit() async {
+    final error = validate();
+    if (error != null) {
+      Utils.snackBar('Missing Information', error);
+      return false;
+    }
+
+    if (photosUploading) {
+      Utils.snackBar('Photos uploading', 'Please wait until all photos finish uploading.');
+      return false;
+    }
+    if (photos.any((p) => p.state.value == EntryPhotoState.failed)) {
+      Utils.snackBar('Photo upload failed', 'Retry or remove the photos marked as failed.');
+      return false;
+    }
+
+    submitting.value = true;
+    final payload = buildPayload(
+      images: photos
+          .where((p) => p.state.value == EntryPhotoState.done && p.uploaded != null)
+          .map((p) => p.uploaded!)
+          .toList(),
     );
 
     try {

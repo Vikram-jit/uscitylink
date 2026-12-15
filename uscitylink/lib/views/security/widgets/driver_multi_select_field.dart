@@ -176,7 +176,7 @@ class _DriverPickerSheetState extends State<_DriverPickerSheet> {
                         TextStyle(fontSize: 13.5, color: Colors.grey.shade500),
                     prefixIcon: Icon(Icons.search_rounded,
                         color: Colors.grey.shade500, size: 20),
-                    border: InputBorder.none,
+                    border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
                     isDense: true,
                     contentPadding:
                         const EdgeInsets.symmetric(vertical: 12, horizontal: 4),

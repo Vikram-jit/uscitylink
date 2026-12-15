@@ -7,7 +7,10 @@ import 'package:uscitylink/services/security/security_entry_service.dart';
 import 'package:uscitylink/utils/utils.dart';
 import 'widgets/checklist_grid.dart';
 import 'widgets/detail_row.dart';
+import 'widgets/entry_photo_gallery.dart';
 import 'widgets/section_card.dart';
+import 'widgets/security_responsive.dart';
+import 'widgets/security_table.dart';
 
 class VehicleEntryDetailView extends StatefulWidget {
   final int entryId;
@@ -64,7 +67,11 @@ class _VehicleEntryDetailViewState extends State<VehicleEntryDetailView> {
 
   @override
   Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    final side = SecurityResponsive.sideInset(context, phone: 16);
+    final gap = SecurityResponsive.gap(context);
+    final wide = SecurityResponsive.twoColumns(context);
+    return SecurityTabletScope(
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.light,
@@ -72,10 +79,15 @@ class _VehicleEntryDetailViewState extends State<VehicleEntryDetailView> {
       ),
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F6FA),
-        appBar: AppBar(
+        appBar: SecurityResponsive.isTablet(context)
+            ? SecurityTabletHeader(title: '${widget.status.label} Details', color: _accentColor)
+            : AppBar(
           backgroundColor: _accentColor,
           elevation: 0,
-          iconTheme: const IconThemeData(color: Colors.white),
+          toolbarHeight: SecurityResponsive.size(context, kToolbarHeight, 68),
+          iconTheme: IconThemeData(
+              color: Colors.white,
+              size: SecurityResponsive.size(context, 24, 28)),
           centerTitle: true,
           title: Text(
             '${widget.status.label} Details',
@@ -98,28 +110,52 @@ class _VehicleEntryDetailViewState extends State<VehicleEntryDetailView> {
                         style: TextStyle(color: Colors.grey.shade500)))
                 : SingleChildScrollView(
                     physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.all(16),
+                    padding: EdgeInsets.fromLTRB(side, gap, side, gap),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _summaryCard(_entry!),
-                        const SizedBox(height: 16),
-                        _truckSection(_entry!),
-                        if (_entry!.hasTrailer) ...[
-                          const SizedBox(height: 16),
-                          _trailerSection(_entry!),
-                          if (_entry!.isLoaded && _entry!.delivery != null) ...[
-                            const SizedBox(height: 16),
-                            _deliverySection(_entry!),
+                        SizedBox(height: gap),
+                        // Wide iPads: truck + notes on the left, trailer + delivery
+                        // on the right. Phones: the same single column order as before.
+                        SecurityColumns(
+                          gap: gap,
+                          left: [
+                            _truckSection(_entry!),
+                            if (wide || !_entry!.hasTrailer) _notesSection(_entry!),
                           ],
+                          right: [
+                            if (_entry!.hasTrailer) ...[
+                              _trailerSection(_entry!),
+                              if (_entry!.isLoaded && _entry!.delivery != null)
+                                _deliverySection(_entry!),
+                              if (!wide) _notesSection(_entry!),
+                            ],
+                          ],
+                        ),
+                        if (_entry!.images.isNotEmpty) ...[
+                          SizedBox(height: gap),
+                          SectionCard(
+                            title: 'Photos',
+                            subtitle: '${_entry!.images.length} photo'
+                                '${_entry!.images.length == 1 ? '' : 's'} taken at the gate',
+                            icon: Icons.photo_library_rounded,
+                            accentColor: _accentColor,
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: EntryPhotoGallery(
+                                images: _entry!.images,
+                                tablet: SecurityResponsive.isTablet(context),
+                              ),
+                            ),
+                          ),
                         ],
-                        const SizedBox(height: 16),
-                        _notesSection(_entry!),
                         const SizedBox(height: 24),
                       ],
                     ),
                   ),
       ),
+    ),
     );
   }
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'security_responsive.dart';
 
 /// White rounded card + optional title, the shared container every form
 /// section in the Security module is built from.
@@ -20,9 +21,10 @@ class SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tablet = SecurityResponsive.isTablet(context);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(tablet ? 22 : 16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
@@ -42,7 +44,7 @@ class SectionCard extends StatelessWidget {
               children: [
                 Container(
                   width: 4,
-                  height: 16,
+                  height: tablet ? 20 : 16,
                   decoration: BoxDecoration(
                     color: accentColor,
                     borderRadius: BorderRadius.circular(2),
@@ -50,7 +52,7 @@ class SectionCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 if (icon != null) ...[
-                  Icon(icon, size: 16, color: accentColor),
+                  Icon(icon, size: tablet ? 20 : 16, color: accentColor),
                   const SizedBox(width: 6),
                 ],
                 Text(
@@ -73,7 +75,7 @@ class SectionCard extends StatelessWidget {
                 ),
               ),
             ],
-            const SizedBox(height: 14),
+            SizedBox(height: tablet ? 18 : 14),
           ],
           child,
         ],

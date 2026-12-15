@@ -109,6 +109,8 @@ class _AddressAutocompleteFieldState extends State<AddressAutocompleteField> {
                       )
                     : null,
                 border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
                 isDense: true,
                 contentPadding:
                     const EdgeInsets.symmetric(vertical: 12, horizontal: 4),

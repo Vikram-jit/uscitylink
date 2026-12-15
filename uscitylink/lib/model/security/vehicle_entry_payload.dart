@@ -46,6 +46,12 @@ class VehicleEntryPayload {
   String? deliverAt;
   String? departureAt;
 
+  /// Gate photos already uploaded via /security/entries/images ({key, fileName, mimeType, size}).
+  List<Map<String, dynamic>> images;
+
+  /// Unique id for this entry from the app, so a re-send never saves it twice.
+  String? clientRef;
+
   VehicleEntryPayload({
     required this.status,
     this.truckId,
@@ -87,6 +93,8 @@ class VehicleEntryPayload {
     this.deliveryDurationMinutes,
     this.deliverAt,
     this.departureAt,
+    this.images = const [],
+    this.clientRef,
   });
 
   Map<String, dynamic> toJson() {
@@ -131,6 +139,8 @@ class VehicleEntryPayload {
       'deliveryDurationMinutes': deliveryDurationMinutes,
       'deliverAt': deliverAt,
       'departureAt': departureAt,
+      'images': images,
+      'clientRef': clientRef,
     };
   }
 }

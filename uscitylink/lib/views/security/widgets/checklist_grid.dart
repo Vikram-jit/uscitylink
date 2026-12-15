@@ -30,7 +30,8 @@ class ChecklistGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final itemWidth = (constraints.maxWidth - 10) / 2;
+        final columns = constraints.maxWidth >= 720 ? 3 : 2;
+        final itemWidth = (constraints.maxWidth - 10 * (columns - 1)) / columns;
         return Wrap(
           spacing: 10,
           runSpacing: 10,

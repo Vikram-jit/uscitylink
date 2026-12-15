@@ -42,6 +42,7 @@ import GroupMessage from "../models/GroupMessage";
 import BroadcastMessage from "../models/BroadcastMessage";
 import { BroadcastMessageLog } from "../models/Broadcastmessagelog";
 import { MessageStaff } from "../models/MessageStaff";
+import { markGateMessagesRead } from "../services/security/gateMessages";
 import { redisHost, redisPassword, redisPort } from "../redis";
 import { enqueueDocumentAnalysis } from "../queues/documentAnalysisQueue";
 
@@ -1969,34 +1970,19 @@ export const markAllSystemMessagesRead = async (
 ): Promise<any> => {
   try {
     const staffId = req.user?.id;
+    if (!staffId) return res.status(401).json({ status: false, message: "Unauthorized" });
 
-    const unreadEntries = await MessageStaff.findAll({
-      where: { staffId, status: "un-read", type: "system" },
-    });
+    // Before marking read, each open gate message is checked against Yard-M and
+    // closed when its gate entry/exit has been logged.
+    const result = await markGateMessagesRead(staffId);
 
-    const messageIds = unreadEntries.map((e: any) => e.messageId);
-
-    if (messageIds.length === 0) {
-      return res.status(200).json({ status: true, message: "Nothing to update." });
+    if (result.markedRead === 0 && result.stillOpen === 0) {
+      return res.status(200).json({ status: true, message: "Nothing to update.", data: result });
     }
-
-    const completedMessages = await Message.findAll({
-      where: { id: { [Op.in]: messageIds }, isCompleted: true },
-      attributes: ["id"],
-    });
-
-    const completedIds = completedMessages.map((m) => m.id);
-
-    if (completedIds.length === 0) {
-      return res.status(200).json({ status: true, message: "No completed messages to mark as read." });
-    }
-
-    await MessageStaff.update(
-      { status: "read" },
-      { where: { messageId: { [Op.in]: completedIds }, staffId } },
-    );
-
-    return res.status(200).json({ status: true, message: "All completed messages marked as read." });
+    const parts = [`${result.markedRead} marked as read`];
+    if (result.autoCompleted > 0) parts.push(`${result.autoCompleted} completed from gate logs`);
+    if (result.stillOpen > 0) parts.push(`${result.stillOpen} still waiting for a gate log`);
+    return res.status(200).json({ status: true, message: parts.join(", ") + ".", data: result });
   } catch (error) {
     return res.status(500).json({ status: false, message: "Server error" });
   }

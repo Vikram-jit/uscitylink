@@ -1,14 +1,18 @@
 import { Request, Response } from "express";
-import { QueryTypes, Op } from "sequelize";
+import { QueryTypes } from "sequelize";
 import moment from "moment-timezone";
 import { secondarySequelize } from "../sequelize";
-import { Message } from "../models/Message";
+import { completeGateMessagesForEntry } from "../services/security/gateMessages";
+import { linkEntryImages, listEntryImages } from "./securityEntryImageController";
 
 export async function getEntryFormData(
   req: Request,
   res: Response
 ): Promise<any> {
   try {
+    // Latest entry / sheet row per vehicle is found in one grouped pass. A
+    // per-row "SELECT MAX(id) … WHERE truck_id = t.id" scanned the whole table
+    // for every vehicle (no index on truck_id/trailer_id): ~3 s vs ~15 ms.
     // Matches VehicleEntryTimeController::dashboard() exactly:
     // Truck::where('status','1') — Truck uses SoftDeletes, so Eloquent implicitly
     // adds deleted_at IS NULL too; we filter it explicitly since this is raw SQL.
@@ -16,8 +20,10 @@ export async function getEntryFormData(
       `SELECT t.id, t.number, t.license_plate_number AS licensePlateNumber,
               e.status AS latestEntryStatus
        FROM trucks t
-       LEFT JOIN daily_vehicle_entries e
-         ON e.id = (SELECT MAX(id) FROM daily_vehicle_entries WHERE truck_id = t.id)
+       LEFT JOIN (SELECT truck_id, MAX(id) AS max_id
+                  FROM daily_vehicle_entries GROUP BY truck_id) le
+         ON le.truck_id = t.id
+       LEFT JOIN daily_vehicle_entries e ON e.id = le.max_id
        WHERE t.status = '1' AND t.deleted_at IS NULL
        ORDER BY CAST(t.number AS UNSIGNED) ASC`,
       { type: QueryTypes.SELECT }
@@ -28,17 +34,22 @@ export async function getEntryFormData(
       `SELECT tr.id, tr.number, tr.license_plate_number AS licensePlateNumber,
               e.status AS latestEntryStatus, s.ready_status AS latestReadyStatus
        FROM trailers tr
-       LEFT JOIN daily_vehicle_entries e
-         ON e.id = (SELECT MAX(id) FROM daily_vehicle_entries WHERE trailer_id = tr.id)
-       LEFT JOIN daily_vehicle_sheet_news s
-         ON s.id = (SELECT MAX(id) FROM daily_vehicle_sheet_news WHERE vehicle_type = 'trailer' AND vehicle_id = tr.id)
+       LEFT JOIN (SELECT trailer_id, MAX(id) AS max_id
+                  FROM daily_vehicle_entries GROUP BY trailer_id) le
+         ON le.trailer_id = tr.id
+       LEFT JOIN daily_vehicle_entries e ON e.id = le.max_id
+       LEFT JOIN (SELECT vehicle_id, MAX(id) AS max_id
+                  FROM daily_vehicle_sheet_news WHERE vehicle_type = 'trailer'
+                  GROUP BY vehicle_id) ls
+         ON ls.vehicle_id = tr.id
+       LEFT JOIN daily_vehicle_sheet_news s ON s.id = ls.max_id
        WHERE tr.is_active = '1' AND tr.company_id IS NULL AND tr.deleted_at IS NULL
        ORDER BY CAST(tr.number AS UNSIGNED) ASC`,
       { type: QueryTypes.SELECT }
     );
 
     const drivers = await secondarySequelize.query<any>(
-      `SELECT id, name FROM drivers WHERE status = '1' ORDER BY name ASC`,
+      `SELECT id, name FROM drivers WHERE status = '1' AND deleted_at IS NULL ORDER BY name ASC`,
       { type: QueryTypes.SELECT }
     );
 
@@ -74,10 +85,38 @@ function isBlank(v: any): boolean {
   return v === undefined || v === null || v === "";
 }
 
+/// The app tags each entry with a uuid (clientRef) so a re-send after a dropped
+/// connection returns the entry already saved instead of creating a second one.
+function cleanClientRef(v: unknown): string | null {
+  return typeof v === "string" && /^[A-Za-z0-9-]{8,64}$/.test(v) ? v : null;
+}
+
+async function findEntryByClientRef(clientRef: string): Promise<any | null> {
+  const rows: any[] = await secondarySequelize.query(
+    `SELECT id, date, status FROM daily_vehicle_entries WHERE client_ref = :clientRef LIMIT 1`,
+    { replacements: { clientRef }, type: QueryTypes.SELECT }
+  );
+  return rows[0] ?? null;
+}
+
+function duplicateResponse(res: Response, existing: any) {
+  return res.status(200).json({
+    status: true,
+    message: "Vehicle entry already saved.",
+    data: { id: existing.id, date: existing.date, status: existing.status, duplicate: true },
+  });
+}
+
 export async function createEntry(req: Request, res: Response): Promise<any> {
+  const clientRef = cleanClientRef(req.body?.clientRef);
   try {
     const b = req.body || {};
     const errors: string[] = [];
+
+    if (clientRef) {
+      const existing = await findEntryByClientRef(clientRef);
+      if (existing) return duplicateResponse(res, existing);
+    }
 
     if (isBlank(b.truckId)) errors.push("The truck field is required.");
     if (isBlank(b.status)) errors.push("The status field is required.");
@@ -145,14 +184,14 @@ export async function createEntry(req: Request, res: Response): Promise<any> {
 
     const insertResult: any = await secondarySequelize.query(
       `INSERT INTO daily_vehicle_entries
-        (date, truck_id, truck_license_plate, driver_id, trailer_id, empty_loaded, load_type,
+        (client_ref, date, truck_id, truck_license_plate, driver_id, trailer_id, empty_loaded, load_type,
          truck_fuel, trailer_fuel, alartm, spare_tyre,
          truck_key_attached, truck_matt, log_book_stand, security_guard_inspect, log_book_remark,
          load_locak, seal, fire_ext, warning_triangles, fuel_card, fuel_card_remark,
          damage, damage_description, trailer_license_plate, set_temp, running_temp,
          status, description, security, created_at, updated_at)
        VALUES
-        (:date, :truckId, :truckLicensePlate, :driverId, :trailerId, :emptyLoaded, :loadType,
+        (:clientRef, :date, :truckId, :truckLicensePlate, :driverId, :trailerId, :emptyLoaded, :loadType,
          :truckFuel, :trailerFuel, :alartm, :spareTyre,
          :truckKeyAttached, :truckMatt, :logBookStand, :securityGuardInspect, :logBookRemark,
          :loadLocks, :seal, :fireExt, :warningTriangles, :fuelCard, :fuelCardRemark,
@@ -160,6 +199,7 @@ export async function createEntry(req: Request, res: Response): Promise<any> {
          :status, :description, :security, :createdAt, :updatedAt)`,
       {
         replacements: {
+          clientRef,
           date: today,
           truckId: b.truckId ?? null,
           truckLicensePlate: b.truckLicensePlate ?? null,
@@ -238,6 +278,14 @@ export async function createEntry(req: Request, res: Response): Promise<any> {
       };
     }
 
+    // Gate photos are optional and already uploaded; a linking failure must not undo the entry.
+    let imageCount = 0;
+    try {
+      imageCount = await linkEntryImages(entryId, b.images, req.user?.id, now);
+    } catch (imageErr: any) {
+      console.error("Entry image link error:", imageErr?.message || imageErr);
+    }
+
     // Side effects (trailer sheet tracking + gate-message completion) mirror the web's
     // DailyVehicleEntryController::store() exactly, but are isolated here so a failure in
     // either (e.g. no matching message) can't block the core entry from having been saved.
@@ -250,9 +298,17 @@ export async function createEntry(req: Request, res: Response): Promise<any> {
     return res.status(200).json({
       status: true,
       message: "Vehicle entry saved successfully.",
-      data: { id: entryId, date: today, status: b.status, delivery },
+      data: { id: entryId, date: today, status: b.status, delivery, imageCount },
     });
   } catch (err: any) {
+    // Two sends of the same entry at once: the unique index stops the second insert.
+    if (clientRef && /Duplicate entry|ER_DUP_ENTRY|SequelizeUniqueConstraintError/i.test(
+      `${err?.name} ${err?.message} ${err?.original?.code}`)) {
+      try {
+        const existing = await findEntryByClientRef(clientRef);
+        if (existing) return duplicateResponse(res, existing);
+      } catch {}
+    }
     return res
       .status(400)
       .json({ status: false, message: err.message || "Internal Server Error" });
@@ -408,28 +464,20 @@ async function applyGateSideEffects(
     }
   }
 
+  // Close the "Truck #N has arrived/departed … please log the gate entry"
+  // system messages for the truck that was just logged.
   const truckRows = await secondarySequelize.query<{ number: string }>(
     `SELECT number FROM trucks WHERE id = :truckId LIMIT 1`,
     { replacements: { truckId: b.truckId }, type: QueryTypes.SELECT }
   );
   const truckNumber = truckRows[0]?.number;
-  if (truckNumber) {
-    const phrase =
-      b.status === "entry"
-        ? `Truck #${truckNumber} has arrived at U S CITYLINK`
-        : `Truck #${truckNumber} has departed U S CITYLINK`;
-    const cutoff = moment.tz("America/Los_Angeles").subtract(24, "hours").toDate();
-
-    await Message.update(
-      { isCompleted: true, completedBy: null, note: `Completed by Security Guard By Mobile App` },
-      {
-        where: {
-          body: { [Op.like]: `${phrase}%` },
-          isCompleted: false,
-          createdAt: { [Op.gte]: cutoff },
-        },
-      }
-    );
+  if (truckNumber && (b.status === "entry" || b.status === "depart")) {
+    await completeGateMessagesForEntry({
+      truckNumber: String(truckNumber),
+      status: b.status,
+      entryId,
+      staffId,
+    });
   }
 }
 
@@ -594,6 +642,13 @@ export async function getEntryById(req: Request, res: Response): Promise<any> {
       };
     } else {
       entry.delivery = null;
+    }
+
+    try {
+      entry.images = await listEntryImages(entry.id ?? id);
+    } catch (imageErr: any) {
+      console.error("Entry image list error:", imageErr?.message || imageErr);
+      entry.images = [];
     }
 
     return res.status(200).json({

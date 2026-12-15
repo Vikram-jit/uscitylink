@@ -6,6 +6,8 @@ import 'package:uscitylink/controller/vehicle_inspection_history_controller.dart
 import 'package:uscitylink/model/security/vehicle_inspection_history_item.dart';
 import 'vehicle_inspection_detail_view.dart';
 import 'vehicle_inspection_form_view.dart';
+import 'widgets/security_responsive.dart';
+import 'widgets/security_table.dart';
 
 const Color _kAccentColor = Color(0xFF1B3B8C);
 
@@ -62,11 +64,130 @@ class _VehicleInspectionHistoryViewState extends State<VehicleInspectionHistoryV
     return DateFormat('MMM d, yyyy • h:mm a').format(parsed.toLocal());
   }
 
+  static const _tableColumns = [
+    SecurityTableColumn('Inspected on', flex: 3),
+    SecurityTableColumn('Driver(s)', flex: 4),
+    SecurityTableColumn('Paired vehicle', flex: 2),
+    SecurityTableColumn('Result', flex: 3),
+  ];
+
+  Widget _tabletPage(BuildContext context, String vehicleLabel) {
+    final side = SecurityResponsive.sideInset(context);
+    final isTruck = widget.tab == 'truck';
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF5F6FA),
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SecurityTabletHeader(
+              title: vehicleLabel,
+              subtitle: 'Inspection history',
+              color: _kAccentColor,
+              actions: [
+                if (isTruck)
+                  SecurityHeaderButton(
+                    icon: Icons.add_rounded,
+                    label: 'New Inspection',
+                    onPressed: () => Get.to(() =>
+                            VehicleInspectionFormView(initialTruckId: widget.vehicleId))
+                        ?.then((_) => _controller.refreshHistory()),
+                  ),
+              ],
+            ),
+            Expanded(
+              child: Obx(() {
+                if (_controller.isLoading.value && _controller.inspections.isEmpty) {
+                  return const Center(child: CircularProgressIndicator(color: _kAccentColor));
+                }
+                if (_controller.inspections.isEmpty) {
+                  return const SecurityTableEmpty(
+                    icon: Icons.fact_check_outlined,
+                    message: 'No inspections recorded for this vehicle yet.',
+                  );
+                }
+                final count = _controller.inspections.length;
+                return RefreshIndicator(
+                  color: _kAccentColor,
+                  onRefresh: _controller.refreshHistory,
+                  child: ListView.builder(
+                    controller: _scrollController,
+                    physics:
+                        const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                    padding: EdgeInsets.fromLTRB(side, 28, side, 32),
+                    itemCount: count + 2,
+                    itemBuilder: (context, index) {
+                      if (index == 0) return const SecurityTableHeader(columns: _tableColumns);
+                      if (index == count + 1) {
+                        return _controller.hasMore
+                            ? const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 20),
+                                child: Center(
+                                    child: CircularProgressIndicator(color: _kAccentColor)),
+                              )
+                            : const SizedBox();
+                      }
+                      final i = _controller.inspections[index - 1];
+                      return _historyRow(i, isLast: index == count);
+                    },
+                  ),
+                );
+              }),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _historyRow(VehicleInspectionHistoryItem i, {required bool isLast}) {
+    const green = Color(0xFF16A34A);
+    const red = Color(0xFFDC2626);
+    final parsed = i.inspectedAt == null ? null : DateTime.tryParse(i.inspectedAt!)?.toLocal();
+    final paired = widget.tab == 'truck' ? i.trailerNumber : i.truckNumber;
+    final drivers = i.driverNames ?? '';
+    return SecurityTableRow(
+      columns: _tableColumns,
+      isLast: isLast,
+      statusColor: i.problemCount > 0 ? red : green,
+      onTap: () => Get.to(() => VehicleInspectionDetailView(inspectionId: i.id!)),
+      cells: [
+        parsed == null
+            ? SecurityCell.muted(i.inspectedAt ?? '—')
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SecurityCell.primary(DateFormat('MMM d, yyyy').format(parsed)),
+                  SecurityCell.text(DateFormat('h:mm a').format(parsed),
+                      color: Colors.grey.shade500),
+                ],
+              ),
+        drivers.isEmpty ? SecurityCell.muted('—') : SecurityCell.text(drivers, maxLines: 2),
+        (paired ?? '').isEmpty
+            ? SecurityCell.muted('—')
+            : SecurityCell.text('${widget.tab == 'truck' ? 'Trailer' : 'Truck'} $paired',
+                weight: FontWeight.w600),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          SecurityCell.badge('${i.okCount} OK', green),
+          if (i.problemCount > 0) SecurityCell.badge('${i.problemCount} Problem', red),
+        ]),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final vehicleLabel =
         '${widget.tab == 'truck' ? 'Truck' : 'Trailer'} ${widget.vehicleNumber}';
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    if (SecurityResponsive.isTablet(context)) {
+      return SecurityTabletScope(child: _tabletPage(context, vehicleLabel));
+    }
+    final side = SecurityResponsive.sideInset(context);
+    final columns = SecurityResponsive.twoColumns(context) ? 2 : 1;
+    return SecurityTabletScope(
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.light,
@@ -77,7 +198,10 @@ class _VehicleInspectionHistoryViewState extends State<VehicleInspectionHistoryV
         appBar: AppBar(
           backgroundColor: _kAccentColor,
           elevation: 0,
-          iconTheme: const IconThemeData(color: Colors.white),
+          toolbarHeight: SecurityResponsive.size(context, kToolbarHeight, 68),
+          iconTheme: IconThemeData(
+              color: Colors.white,
+              size: SecurityResponsive.size(context, 24, 28)),
           centerTitle: true,
           title: Text(
             vehicleLabel,
@@ -116,6 +240,7 @@ class _VehicleInspectionHistoryViewState extends State<VehicleInspectionHistoryV
                   style: TextStyle(color: Colors.grey.shade500)),
             );
           }
+          final grid = SecurityGridRows(_controller.inspections.length, columns);
           return RefreshIndicator(
             color: _kAccentColor,
             onRefresh: _controller.refreshHistory,
@@ -123,10 +248,11 @@ class _VehicleInspectionHistoryViewState extends State<VehicleInspectionHistoryV
               controller: _scrollController,
               physics:
                   const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-              itemCount: _controller.inspections.length + 1,
-              itemBuilder: (context, index) {
-                if (index == _controller.inspections.length) {
+              padding: EdgeInsets.fromLTRB(
+                  side, SecurityResponsive.size(context, 16, 24), side, 20),
+              itemCount: grid.rowCount + 1,
+              itemBuilder: (context, row) {
+                if (row == grid.rowCount) {
                   if (_controller.hasMore) {
                     return const Padding(
                       padding: EdgeInsets.symmetric(vertical: 16),
@@ -136,19 +262,22 @@ class _VehicleInspectionHistoryViewState extends State<VehicleInspectionHistoryV
                   }
                   return const SizedBox();
                 }
-                final inspection = _controller.inspections[index];
-                return _InspectionRow(
-                  inspection: inspection,
-                  tab: widget.tab,
-                  dateLabel: _dateLabel(inspection.inspectedAt),
-                  onTap: () =>
-                      Get.to(() => VehicleInspectionDetailView(inspectionId: inspection.id!)),
-                );
+                return grid.row(row, (index) {
+                  final inspection = _controller.inspections[index];
+                  return _InspectionRow(
+                    inspection: inspection,
+                    tab: widget.tab,
+                    dateLabel: _dateLabel(inspection.inspectedAt),
+                    onTap: () => Get.to(() =>
+                        VehicleInspectionDetailView(inspectionId: inspection.id!)),
+                  );
+                });
               },
             ),
           );
         }),
       ),
+    ),
     );
   }
 }
@@ -169,13 +298,14 @@ class _InspectionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pairedVehicle = tab == 'truck' ? inspection.trailerNumber : inspection.truckNumber;
+    final tablet = SecurityResponsive.isTablet(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: tablet ? 16 : 10),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.all(14),
+          padding: EdgeInsets.all(tablet ? 18 : 14),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
@@ -191,14 +321,14 @@ class _InspectionRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                width: 44,
-                height: 44,
+                width: tablet ? 52 : 44,
+                height: tablet ? 52 : 44,
                 decoration: BoxDecoration(
                   color: _kAccentColor.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Icon(Icons.fact_check_rounded,
-                    color: _kAccentColor, size: 22),
+                child: Icon(Icons.fact_check_rounded,
+                    color: _kAccentColor, size: tablet ? 26 : 22),
               ),
               const SizedBox(width: 14),
               Expanded(

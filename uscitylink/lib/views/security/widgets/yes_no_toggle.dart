@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'security_responsive.dart';
 import 'section_card.dart';
 
 /// Reusable Yes/No pill toggle. Value convention is lowercase 'yes'/'no'
@@ -20,26 +21,27 @@ class YesNoToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tablet = SecurityResponsive.isTablet(context);
     return FieldLabel(
       label: label,
       required: required,
       child: Row(
         children: [
-          Expanded(child: _pill('Yes', 'yes', const Color(0xFF16A34A))),
+          Expanded(child: _pill('Yes', 'yes', const Color(0xFF16A34A), tablet)),
           const SizedBox(width: 10),
-          Expanded(child: _pill('No', 'no', const Color(0xFFDC2626))),
+          Expanded(child: _pill('No', 'no', const Color(0xFFDC2626), tablet)),
         ],
       ),
     );
   }
 
-  Widget _pill(String text, String pillValue, Color color) {
+  Widget _pill(String text, String pillValue, Color color, bool tablet) {
     final selected = value == pillValue;
     return InkWell(
       onTap: () => onChanged(pillValue),
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: EdgeInsets.symmetric(vertical: tablet ? 14 : 10),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: selected ? color.withOpacity(0.1) : const Color(0xFFF5F6FA),

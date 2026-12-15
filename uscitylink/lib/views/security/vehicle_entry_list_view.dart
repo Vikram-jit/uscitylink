@@ -8,6 +8,8 @@ import 'package:uscitylink/controller/vehicle_entry_form_controller.dart';
 import 'package:uscitylink/controller/vehicle_entry_list_controller.dart';
 import 'package:uscitylink/model/security/security_entry_list_item.dart';
 import 'vehicle_entry_detail_view.dart';
+import 'widgets/security_responsive.dart';
+import 'widgets/security_table.dart';
 
 // Same overflow trick used across the module — the search card floats over
 // the gradient header and needs the Stack's own bounds extended so it stays
@@ -72,7 +74,13 @@ class _VehicleEntryListViewState extends State<VehicleEntryListView> {
 
   @override
   Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    if (SecurityResponsive.isTablet(context)) {
+      return SecurityTabletScope(child: _tabletLayout(context));
+    }
+    final side = SecurityResponsive.sideInset(context);
+    final columns = SecurityResponsive.twoColumns(context) ? 2 : 1;
+    return SecurityTabletScope(
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.light,
@@ -92,8 +100,8 @@ class _VehicleEntryListViewState extends State<VehicleEntryListView> {
                   ],
                 ),
                 Positioned(
-                  left: 20,
-                  right: 20,
+                  left: side,
+                  right: side,
                   bottom: 0,
                   child: SizedBox(
                     height: _kSearchCardHeight,
@@ -121,6 +129,8 @@ class _VehicleEntryListViewState extends State<VehicleEntryListView> {
                         : 'No vehicle departures found.',
                   );
                 }
+                final grid =
+                    SecurityGridRows(_controller.entries.length, columns);
                 return RefreshIndicator(
                   color: _accentColor,
                   onRefresh: _controller.refreshEntries,
@@ -128,10 +138,10 @@ class _VehicleEntryListViewState extends State<VehicleEntryListView> {
                     controller: _scrollController,
                     physics: const AlwaysScrollableScrollPhysics(
                         parent: BouncingScrollPhysics()),
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                    itemCount: _controller.entries.length + 1,
-                    itemBuilder: (context, index) {
-                      if (index == _controller.entries.length) {
+                    padding: EdgeInsets.fromLTRB(side, 4, side, 20),
+                    itemCount: grid.rowCount + 1,
+                    itemBuilder: (context, row) {
+                      if (row == grid.rowCount) {
                         if (_controller.hasMore) {
                           return Padding(
                             padding: const EdgeInsets.symmetric(vertical: 16),
@@ -142,15 +152,17 @@ class _VehicleEntryListViewState extends State<VehicleEntryListView> {
                         }
                         return const SizedBox();
                       }
-                      final entry = _controller.entries[index];
-                      return _EntryCard(
-                        entry: entry,
-                        accentColor: _accentColor,
-                        onTap: () => Get.to(() => VehicleEntryDetailView(
-                              entryId: entry.id!,
-                              status: widget.status,
-                            )),
-                      );
+                      return grid.row(row, (index) {
+                        final entry = _controller.entries[index];
+                        return _EntryCard(
+                          entry: entry,
+                          accentColor: _accentColor,
+                          onTap: () => Get.to(() => VehicleEntryDetailView(
+                                entryId: entry.id!,
+                                status: widget.status,
+                              )),
+                        );
+                      });
                     },
                   ),
                 );
@@ -159,6 +171,132 @@ class _VehicleEntryListViewState extends State<VehicleEntryListView> {
           ],
         ),
       ),
+    ),
+    );
+  }
+}
+
+// ---- iPad: header, search toolbar and a table ---------------------------------------
+
+const _entryColumns = [
+  SecurityTableColumn('Truck', flex: 2),
+  SecurityTableColumn('Trailer', flex: 2),
+  SecurityTableColumn('Date & time', flex: 3),
+  SecurityTableColumn('Driver(s)', flex: 4),
+  SecurityTableColumn('Load', flex: 2),
+];
+
+extension on _VehicleEntryListViewState {
+  Widget _tabletLayout(BuildContext context) {
+    final side = SecurityResponsive.sideInset(context);
+    final isEntry = widget.status == VehicleEntryStatus.entry;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF5F6FA),
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SecurityTabletHeader(
+              title: _title,
+              subtitle: isEntry
+                  ? 'Trucks and trailers checked in at the gate'
+                  : 'Trucks and trailers checked out at the gate',
+              color: _accentColor,
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(side, 24, side, 16),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: SecuritySearchBox(
+                    hint: 'Search truck or trailer number',
+                    onChanged: _onSearchChanged,
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Obx(() {
+                if (_controller.isLoading.value && _controller.entries.isEmpty) {
+                  return Center(child: CircularProgressIndicator(color: _accentColor));
+                }
+                if (_controller.entries.isEmpty) {
+                  return SecurityTableEmpty(
+                    icon: Icons.search_off_rounded,
+                    message: isEntry ? 'No vehicle entries found.' : 'No vehicle departures found.',
+                  );
+                }
+                final count = _controller.entries.length;
+                return RefreshIndicator(
+                  color: _accentColor,
+                  onRefresh: _controller.refreshEntries,
+                  child: ListView.builder(
+                    controller: _scrollController,
+                    physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                    padding: EdgeInsets.fromLTRB(side, 0, side, 32),
+                    itemCount: count + 2,
+                    itemBuilder: (context, index) {
+                      if (index == 0) return const SecurityTableHeader(columns: _entryColumns);
+                      if (index == count + 1) {
+                        return _controller.hasMore
+                            ? Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 20),
+                                child: Center(child: CircularProgressIndicator(color: _accentColor)),
+                              )
+                            : const SizedBox();
+                      }
+                      final e = _controller.entries[index - 1];
+                      return _entryRow(e, isLast: index == count);
+                    },
+                  ),
+                );
+              }),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _entryRow(SecurityEntryListItem e, {required bool isLast}) {
+    final raw = e.createdAt ?? e.date;
+    final parsed = raw == null ? null : DateTime.tryParse(raw)?.toLocal();
+    final hasTrailer = (e.trailerNumber ?? '').isNotEmpty;
+    final drivers = e.driverNames ?? '';
+    final load = e.emptyLoaded ?? '';
+    return SecurityTableRow(
+      columns: _entryColumns,
+      isLast: isLast,
+      statusColor: _accentColor,
+      onTap: () => Get.to(() => VehicleEntryDetailView(entryId: e.id!, status: widget.status)),
+      cells: [
+        Row(children: [
+          Icon(Icons.local_shipping_rounded, size: 20, color: _accentColor),
+          const SizedBox(width: 10),
+          Flexible(child: SecurityCell.primary(e.truckNumber ?? '—')),
+        ]),
+        hasTrailer ? SecurityCell.text(e.trailerNumber!, weight: FontWeight.w600) : SecurityCell.muted('No trailer'),
+        parsed == null
+            ? SecurityCell.muted(raw ?? '—')
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SecurityCell.text(DateFormat('MMM d, yyyy').format(parsed),
+                      color: Colors.grey.shade900, weight: FontWeight.w600),
+                  SecurityCell.text(DateFormat('h:mm a').format(parsed), color: Colors.grey.shade500),
+                ],
+              ),
+        drivers.isEmpty ? SecurityCell.muted('—') : SecurityCell.text(drivers, maxLines: 2),
+        load.isEmpty
+            ? SecurityCell.muted('—')
+            : SecurityCell.badge(
+                load == 'loaded' ? 'Loaded' : 'Empty',
+                load == 'loaded' ? const Color(0xFF2563EB) : const Color(0xFF6B7280),
+              ),
+      ],
     );
   }
 }
@@ -192,8 +330,9 @@ class _Header extends StatelessWidget {
               children: [
                 IconButton(
                   onPressed: () => Get.back(),
-                  icon: const Icon(Icons.arrow_back_ios_new_rounded,
-                      size: 18, color: Colors.white),
+                  icon: Icon(Icons.arrow_back_ios_new_rounded,
+                      size: SecurityResponsive.size(context, 18, 22),
+                      color: Colors.white),
                 ),
                 Expanded(
                   child: Text(
@@ -288,12 +427,12 @@ class _EntryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final hasTrailer = (entry.trailerNumber ?? '').isNotEmpty;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: SecurityResponsive.size(context, 10, 16)),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.all(14),
+          padding: EdgeInsets.all(SecurityResponsive.size(context, 14, 18)),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
@@ -309,14 +448,15 @@ class _EntryCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                width: 44,
-                height: 44,
+                width: SecurityResponsive.size(context, 44, 52),
+                height: SecurityResponsive.size(context, 44, 52),
                 decoration: BoxDecoration(
                   color: accentColor.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Icon(Icons.local_shipping_rounded,
-                    color: accentColor, size: 22),
+                    color: accentColor,
+                    size: SecurityResponsive.size(context, 22, 26)),
               ),
               const SizedBox(width: 14),
               Expanded(

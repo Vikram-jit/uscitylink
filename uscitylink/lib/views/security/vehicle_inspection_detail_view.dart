@@ -7,6 +7,8 @@ import 'package:uscitylink/utils/utils.dart';
 import 'widgets/checklist_grid.dart';
 import 'widgets/detail_row.dart';
 import 'widgets/section_card.dart';
+import 'widgets/security_responsive.dart';
+import 'widgets/security_table.dart';
 
 const Color _kAccentColor = Color(0xFF1B3B8C);
 
@@ -54,7 +56,10 @@ class _VehicleInspectionDetailViewState extends State<VehicleInspectionDetailVie
 
   @override
   Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    final side = SecurityResponsive.sideInset(context, phone: 16);
+    final gap = SecurityResponsive.gap(context);
+    return SecurityTabletScope(
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.light,
@@ -62,10 +67,15 @@ class _VehicleInspectionDetailViewState extends State<VehicleInspectionDetailVie
       ),
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F6FA),
-        appBar: AppBar(
+        appBar: SecurityResponsive.isTablet(context)
+            ? SecurityTabletHeader(title: 'Inspection Details', color: _kAccentColor)
+            : AppBar(
           backgroundColor: _kAccentColor,
           elevation: 0,
-          iconTheme: const IconThemeData(color: Colors.white),
+          toolbarHeight: SecurityResponsive.size(context, kToolbarHeight, 68),
+          iconTheme: IconThemeData(
+              color: Colors.white,
+              size: SecurityResponsive.size(context, 24, 28)),
           centerTitle: true,
           title: const Text(
             'Inspection Details',
@@ -88,32 +98,40 @@ class _VehicleInspectionDetailViewState extends State<VehicleInspectionDetailVie
                         style: TextStyle(color: Colors.grey.shade500)))
                 : SingleChildScrollView(
                     physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.all(16),
+                    padding: EdgeInsets.fromLTRB(side, gap, side, gap),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _summaryCard(_inspection!),
-                        const SizedBox(height: 16),
-                        _checklistSection(
-                          title: 'Truck Inspection Checklist',
-                          icon: Icons.local_shipping_rounded,
-                          answers: _inspection!.truckAnswers,
+                        SizedBox(height: gap),
+                        // Wide iPads: truck and trailer checklists side by side.
+                        SecurityColumns(
+                          gap: gap,
+                          left: [
+                            _checklistSection(
+                              title: 'Truck Inspection Checklist',
+                              icon: Icons.local_shipping_rounded,
+                              answers: _inspection!.truckAnswers,
+                            ),
+                            if (!_inspection!.hasTrailer) _notesSection(_inspection!),
+                          ],
+                          right: [
+                            if (_inspection!.hasTrailer) ...[
+                              _checklistSection(
+                                title: 'Trailer Inspection Checklist',
+                                icon: Icons.rv_hookup_rounded,
+                                answers: _inspection!.trailerAnswers,
+                              ),
+                              _notesSection(_inspection!),
+                            ],
+                          ],
                         ),
-                        if (_inspection!.hasTrailer) ...[
-                          const SizedBox(height: 16),
-                          _checklistSection(
-                            title: 'Trailer Inspection Checklist',
-                            icon: Icons.rv_hookup_rounded,
-                            answers: _inspection!.trailerAnswers,
-                          ),
-                        ],
-                        const SizedBox(height: 16),
-                        _notesSection(_inspection!),
                         const SizedBox(height: 24),
                       ],
                     ),
                   ),
       ),
+    ),
     );
   }
 

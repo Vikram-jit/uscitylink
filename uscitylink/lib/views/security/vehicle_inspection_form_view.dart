@@ -12,6 +12,8 @@ import 'widgets/labeled_date_time_field.dart';
 import 'widgets/labeled_dropdown.dart';
 import 'widgets/labeled_text_field.dart';
 import 'widgets/section_card.dart';
+import 'widgets/security_responsive.dart';
+import 'widgets/security_table.dart';
 import 'widgets/vehicle_search_field.dart';
 
 const Color _kAccentColor = Color(0xFF1B3B8C);
@@ -101,7 +103,44 @@ class _VehicleInspectionFormViewState extends State<VehicleInspectionFormView> {
     super.initState();
     _controller = Get.put(
         VehicleInspectionFormController(initialTruckId: widget.initialTruckId));
+    _revealNext();
   }
+
+  /// Sections shown so far: the first draws with the page, then one more each
+  /// frame, so the screen opens at once instead of building everything first.
+  int _shown = 1;
+  static const _sectionCount = 5;
+
+  void _revealNext() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _shown >= _sectionCount) return;
+      setState(() => _shown++);
+      _revealNext();
+    });
+  }
+
+  bool get _loadingList =>
+      _controller.loadingFormData.value && _controller.trucks.isEmpty;
+
+  /// Placeholder for a part whose data is still on its way.
+  Widget _loadingCard(String title, IconData icon) => SectionCard(
+        title: title,
+        icon: icon,
+        accentColor: _kAccentColor,
+        child: const Padding(
+          padding: EdgeInsets.symmetric(vertical: 18),
+          child: Row(
+            children: [
+              SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2.2, color: _kAccentColor)),
+              SizedBox(width: 12),
+              Text('Loading questions…', style: TextStyle(fontSize: 14, color: Colors.black54)),
+            ],
+          ),
+        ),
+      );
 
   @override
   void dispose() {
@@ -111,7 +150,10 @@ class _VehicleInspectionFormViewState extends State<VehicleInspectionFormView> {
 
   @override
   Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    final side = SecurityResponsive.sideInset(context, phone: 16);
+    final gap = SecurityResponsive.gap(context);
+    return SecurityTabletScope(
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.light,
@@ -119,10 +161,15 @@ class _VehicleInspectionFormViewState extends State<VehicleInspectionFormView> {
       ),
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F6FA),
-        appBar: AppBar(
+        appBar: SecurityResponsive.isTablet(context)
+            ? SecurityTabletHeader(title: 'Vehicle Inspection', subtitle: 'Daily truck and trailer check', color: _kAccentColor)
+            : AppBar(
           backgroundColor: _kAccentColor,
           elevation: 0,
-          iconTheme: const IconThemeData(color: Colors.white),
+          toolbarHeight: SecurityResponsive.size(context, kToolbarHeight, 68),
+          iconTheme: IconThemeData(
+              color: Colors.white,
+              size: SecurityResponsive.size(context, 24, 28)),
           centerTitle: true,
           title: const Text(
             'Vehicle Inspection',
@@ -137,48 +184,52 @@ class _VehicleInspectionFormViewState extends State<VehicleInspectionFormView> {
             borderRadius: BorderRadius.vertical(bottom: Radius.circular(24)),
           ),
         ),
+        // Never wait on the network for the whole page: each part shows as
+        // soon as its own data (saved copy first) is there.
         body: Obx(() {
-          if (_controller.loadingFormData.value) {
-            return const Center(
-                child: CircularProgressIndicator(color: _kAccentColor));
-          }
-          return SingleChildScrollView(
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _vehicleSection(),
-                const SizedBox(height: 16),
-                _checklistSection(
-                  title: 'Truck Inspection Checklist',
-                  icon: Icons.fact_check_rounded,
-                  questions: _controller.truckQuestions,
-                  groupMap: _kTruckGroups,
-                  answers: _controller.truckAnswers,
-                  onAnswer: _controller.setTruckAnswer,
-                ),
-                if (_controller.hasTrailer) ...[
-                  const SizedBox(height: 16),
-                  _checklistSection(
-                    title: 'Trailer Inspection Checklist',
-                    icon: Icons.rv_hookup_rounded,
-                    questions: _controller.trailerQuestions,
-                    groupMap: _kTrailerGroups,
-                    answers: _controller.trailerAnswers,
-                    onAnswer: _controller.setTrailerAnswer,
-                  ),
-                ],
-                const SizedBox(height: 16),
-                _notesSection(),
-                const SizedBox(height: 24),
-                _submitButton(),
-                const SizedBox(height: 24),
-              ],
+          final c = _controller;
+          final sections = <Widget>[
+            _vehicleSection(),
+            if (c.truckQuestions.isEmpty && c.loadingQuestions.value)
+              _loadingCard('Truck Inspection Checklist', Icons.fact_check_rounded)
+            else
+              _checklistSection(
+                title: 'Truck Inspection Checklist',
+                icon: Icons.fact_check_rounded,
+                questions: c.truckQuestions,
+                groupMap: _kTruckGroups,
+                answers: c.truckAnswers,
+                onAnswer: c.setTruckAnswer,
+              ),
+            if (c.hasTrailer)
+              _checklistSection(
+                title: 'Trailer Inspection Checklist',
+                icon: Icons.rv_hookup_rounded,
+                questions: c.trailerQuestions,
+                groupMap: _kTrailerGroups,
+                answers: c.trailerAnswers,
+                onAnswer: c.setTrailerAnswer,
+              ),
+            _notesSection(),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: _submitButton(),
             ),
+          ];
+          final shown = sections.take(_shown).toList();
+          // ListView only builds the cards on screen, so the long checklist
+          // doesn't have to be laid out before the first frame.
+          return ListView.separated(
+            physics: const BouncingScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(side, gap, side, gap + 16),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            itemCount: shown.length,
+            separatorBuilder: (_, __) => SizedBox(height: gap),
+            itemBuilder: (_, i) => shown[i],
           );
         }),
       ),
+    ),
     );
   }
 
@@ -191,23 +242,29 @@ class _VehicleInspectionFormViewState extends State<VehicleInspectionFormView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          VehicleSearchField<SecurityTruckModel>(
-            label: 'Truck Number',
-            required: true,
-            items: c.trucks,
-            selected: c.selectedTruck.value,
-            titleOf: (t) => t.number ?? '',
-            hint: 'Search truck number...',
-            onSelected: c.selectTruck,
-          ),
-          const SizedBox(height: 14),
-          LabeledTextField(
-            label: c.loadingOdometer.value
-                ? 'Odometer (loading...)'
-                : 'Odometer (miles)',
-            controller: c.odometerController,
-            keyboardType: TextInputType.number,
-            hint: 'Auto-filled from truck telemetry when available',
+          SecurityColumns(
+            gap: 14,
+            left: [
+              VehicleSearchField<SecurityTruckModel>(
+                label: 'Truck Number',
+                required: true,
+                items: c.trucks,
+                selected: c.selectedTruck.value,
+                titleOf: (t) => t.number ?? '',
+                hint: _loadingList ? 'Loading trucks…' : 'Search truck number...',
+                onSelected: c.selectTruck,
+              ),
+            ],
+            right: [
+              LabeledTextField(
+                label: c.loadingOdometer.value
+                    ? 'Odometer (loading...)'
+                    : 'Odometer (miles)',
+                controller: c.odometerController,
+                keyboardType: TextInputType.number,
+                hint: 'Auto-filled from truck telemetry when available',
+              ),
+            ],
           ),
           const SizedBox(height: 14),
           VehicleSearchField<SecurityTrailerModel>(
@@ -230,7 +287,9 @@ class _VehicleInspectionFormViewState extends State<VehicleInspectionFormView> {
               spans.add(const TextSpan(text: ')'));
               return spans;
             },
-            hint: 'Optional — leave blank for truck-only inspection',
+            hint: _loadingList
+                ? 'Loading trailers…'
+                : 'Optional — leave blank for truck-only inspection',
             onSelected: c.selectTrailer,
           ),
         ],
@@ -256,14 +315,41 @@ class _VehicleInspectionFormViewState extends State<VehicleInspectionFormView> {
       subtitle: '$answeredCount of ${questions.length} answered'
           '${problemCount > 0 ? ' • $problemCount flagged' : ''}',
       accentColor: _kAccentColor,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final entry in grouped.entries)
-            _checklistGroupCard(entry.key, entry.value, answers, onAnswer),
-        ],
-      ),
+      child: _groupColumns(grouped, answers, onAnswer),
     );
+  }
+
+  /// Phones: groups stacked. Wide iPads: two columns, balanced by question count.
+  Widget _groupColumns(
+    Map<String, List<String>> grouped,
+    Map<String, String?> answers,
+    void Function(String question, String status) onAnswer,
+  ) {
+    final cards = [
+      for (final entry in grouped.entries)
+        (entry.value.length,
+            _checklistGroupCard(entry.key, entry.value, answers, onAnswer)),
+    ];
+    if (!SecurityResponsive.twoColumns(context)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [for (final c in cards) c.$2],
+      );
+    }
+    final left = <Widget>[];
+    final right = <Widget>[];
+    var leftCount = 0, rightCount = 0;
+    for (final (count, card) in cards) {
+      if (leftCount <= rightCount) {
+        left.add(card);
+        leftCount += count;
+      } else {
+        right.add(card);
+        rightCount += count;
+      }
+    }
+    // Group cards carry their own bottom margin, so no extra gap between them.
+    return SecurityColumns(gap: 0, columnGap: 12, left: left, right: right);
   }
 
   Widget _checklistGroupCard(
@@ -358,16 +444,22 @@ class _VehicleInspectionFormViewState extends State<VehicleInspectionFormView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          LabeledTextField(
-            label: 'Company Name',
-            controller: c.companyNameController,
-          ),
-          const SizedBox(height: 14),
-          LabeledDateTimeField(
-            label: 'Inspection Date',
-            required: true,
-            value: c.inspectedAt.value,
-            onChanged: (dt) => c.inspectedAt.value = dt,
+          SecurityColumns(
+            gap: 14,
+            left: [
+              LabeledTextField(
+                label: 'Company Name',
+                controller: c.companyNameController,
+              ),
+            ],
+            right: [
+              LabeledDateTimeField(
+                label: 'Inspection Date',
+                required: true,
+                value: c.inspectedAt.value,
+                onChanged: (dt) => c.inspectedAt.value = dt,
+              ),
+            ],
           ),
           const SizedBox(height: 14),
           Obx(() => DriverMultiSelectField(
@@ -399,7 +491,9 @@ class _VehicleInspectionFormViewState extends State<VehicleInspectionFormView> {
   }
 
   Widget _submitButton() {
-    return Obx(() => SizedBox(
+    return Obx(() => SecurityContent(
+          maxWidth: 520,
+          child: SizedBox(
           width: double.infinity,
           child: ElevatedButton(
             onPressed: _controller.submitting.value
@@ -412,7 +506,8 @@ class _VehicleInspectionFormViewState extends State<VehicleInspectionFormView> {
               backgroundColor: _kAccentColor,
               foregroundColor: Colors.white,
               elevation: 0,
-              padding: const EdgeInsets.symmetric(vertical: 16),
+              padding: EdgeInsets.symmetric(
+                  vertical: SecurityResponsive.size(context, 16, 20)),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14)),
             ),
@@ -428,6 +523,7 @@ class _VehicleInspectionFormViewState extends State<VehicleInspectionFormView> {
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                   ),
           ),
+        ),
         ));
   }
 }

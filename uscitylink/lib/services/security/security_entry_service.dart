@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uscitylink/constant.dart';
 import 'package:uscitylink/data/network/network_api_service.dart';
 import 'package:uscitylink/data/response/api_response.dart';
@@ -10,13 +13,50 @@ import 'package:uscitylink/model/security/vehicle_entry_payload.dart';
 class SecurityEntryService {
   final _apiService = NetworkApiService();
 
+  static const _formDataCacheKey = 'security_entry_form_data_v1';
+
+  /// Trucks / trailers / drivers. The last good answer is kept on the phone so the
+  /// entry wizard still opens with no internet.
   Future<ApiResponse<EntryFormDataModel>> getFormData() async {
+    try {
+      final fresh = await _getFormDataOnline().timeout(const Duration(seconds: 12));
+      return fresh;
+    } catch (e) {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString(_formDataCacheKey);
+      if (cached == null) rethrow;
+      return ApiResponse<EntryFormDataModel>(
+        data: EntryFormDataModel.fromJson(jsonDecode(cached) as Map<String, dynamic>),
+        message: 'Offline: using saved list.',
+        status: true,
+      );
+    }
+  }
+
+  /// The list saved on the phone from the last good load, or null. Lets the form
+  /// open straight away while the fresh list loads in the background.
+  Future<EntryFormDataModel?> cachedFormData() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString(_formDataCacheKey);
+      if (cached == null) return null;
+      return EntryFormDataModel.fromJson(jsonDecode(cached) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<ApiResponse<EntryFormDataModel>> _getFormDataOnline() async {
     try {
       dynamic response =
           await _apiService.getApi('${Constant.url}/security/entries/form-data');
 
       if (response != null && response is Map<String, dynamic>) {
         EntryFormDataModel data = EntryFormDataModel.fromJson(response['data']);
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_formDataCacheKey, jsonEncode(response['data']));
+        } catch (_) {}
 
         return ApiResponse<EntryFormDataModel>(
           data: data,

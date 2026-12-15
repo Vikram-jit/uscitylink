@@ -118,7 +118,11 @@ export default function SystemMessageList() {
   const handleMarkAllRead = async () => {
     setMarkingAll(true);
     try {
-      await markAllRead();
+      // The server first completes every unread message whose gate entry/exit
+      // is already logged in yard management, then marks completed ones read.
+      const res: any = await markAllRead();
+      if (res?.data?.message) toast.info(res.data.message);
+      else if (res?.error) toast.error(res.error?.data?.message || 'Failed to mark messages as read.');
       await refetchUnread();
       await refetch();
     } finally {
