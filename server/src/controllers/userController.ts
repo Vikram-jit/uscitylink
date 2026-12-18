@@ -680,6 +680,7 @@ export async function getDriverProfileById(
         dpd.trip_start_date,
         dpd.trip_end_date,
         dpd.driver_type,
+        dpd.show_in_app,
     
         dpd.truck_id,
         t.number AS truck_number,
@@ -1239,9 +1240,11 @@ export async function dashboard(req: Request, res: Response): Promise<any> {
     const userProfile = await UserProfile.findByPk(req.user?.id);
     const user = await User.findByPk(userProfile?.userId);
     const totalAmount = await secondarySequelize.query<any>(
-      `SELECT SUM(amount) AS totalAmount
-       FROM driver_pays 
-       WHERE driver_id = :driverId 
+      `SELECT SUM(dp.amount) AS totalAmount
+       FROM driver_pays dp
+       LEFT JOIN driver_pay_details dpd ON dpd.id = dp.driver_pay_details_id
+       WHERE dp.driver_id = :driverId
+       AND (dp.driver_pay_details_id IS NULL OR dpd.show_in_app = 1)
       `,
       {
         replacements: {

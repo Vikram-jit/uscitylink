@@ -531,14 +531,21 @@ export async function getPays(req: Request, res: Response): Promise<any> {
 
     if (searchQuery) {
       // Use LIKE if searchQuery is provided
-      searchCondition = `AND tripId LIKE :searchQuery`;
+      searchCondition = `AND dp.tripId LIKE :searchQuery`;
       // Modify `number` based on your table schema
       replacements.searchQuery = `%${searchQuery}%`; // Add the searchQuery parameter
     }
 
+    // Only trips the accountant released on the Route Pay List ("Show in App"),
+    // plus manually added pays that have no route row.
+    const visibleFrom = `FROM ${type} dp
+       LEFT JOIN driver_pay_details dpd ON dpd.id = dp.driver_pay_details_id
+       WHERE dp.driver_id = :driverId
+       AND (dp.driver_pay_details_id IS NULL OR dpd.show_in_app = 1)`;
+
     // Fetch the total number of records for pagination
     const totalTrucks = await secondarySequelize.query<any>(
-      `SELECT COUNT(*) AS total FROM ${type} WHERE driver_id = :driverId ${searchCondition}`,
+      `SELECT COUNT(*) AS total ${visibleFrom} ${searchCondition}`,
       {
         replacements: {
           driverId: user?.yard_id,
@@ -549,9 +556,8 @@ export async function getPays(req: Request, res: Response): Promise<any> {
     );
 
     const totalAmount = await secondarySequelize.query<any>(
-      `SELECT SUM(amount) AS totalAmount
-       FROM driver_pays 
-       WHERE driver_id = :driverId 
+      `SELECT SUM(dp.amount) AS totalAmount
+       ${visibleFrom}
        ${searchCondition}`,
       {
         replacements: {
@@ -563,7 +569,7 @@ export async function getPays(req: Request, res: Response): Promise<any> {
     );
     // Fetch the paginated data with the appropriate search condition
     const paysOld = await secondarySequelize.query<any>(
-      `SELECT * FROM ${type} WHERE driver_id = :driverId ${searchCondition} ORDER BY id DESC LIMIT :limit OFFSET :offset`,
+      `SELECT dp.* ${visibleFrom} ${searchCondition} ORDER BY dp.id DESC LIMIT :limit OFFSET :offset`,
       {
         replacements: {
           driverId: user?.yard_id,
