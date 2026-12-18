@@ -118,6 +118,24 @@ class _VehicleEntryDetailViewState extends State<VehicleEntryDetailView> {
                         SizedBox(height: gap),
                         // Wide iPads: truck + notes on the left, trailer + delivery
                         // on the right. Phones: the same single column order as before.
+                        // Gate photos first: a slider; tap opens full screen.
+                        if (_entry!.images.isNotEmpty) ...[
+                          SectionCard(
+                            title: 'Photos',
+                            subtitle: '${_entry!.images.length} photo'
+                                '${_entry!.images.length == 1 ? '' : 's'} taken at the gate',
+                            icon: Icons.photo_library_rounded,
+                            accentColor: _accentColor,
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: EntryPhotoGallery(
+                                images: _entry!.images,
+                                tablet: SecurityResponsive.isTablet(context),
+                              ),
+                            ),
+                          ),
+                          SizedBox(height: gap),
+                        ],
                         SecurityColumns(
                           gap: gap,
                           left: [
@@ -133,23 +151,6 @@ class _VehicleEntryDetailViewState extends State<VehicleEntryDetailView> {
                             ],
                           ],
                         ),
-                        if (_entry!.images.isNotEmpty) ...[
-                          SizedBox(height: gap),
-                          SectionCard(
-                            title: 'Photos',
-                            subtitle: '${_entry!.images.length} photo'
-                                '${_entry!.images.length == 1 ? '' : 's'} taken at the gate',
-                            icon: Icons.photo_library_rounded,
-                            accentColor: _accentColor,
-                            child: SizedBox(
-                              width: double.infinity,
-                              child: EntryPhotoGallery(
-                                images: _entry!.images,
-                                tablet: SecurityResponsive.isTablet(context),
-                              ),
-                            ),
-                          ),
-                        ],
                         const SizedBox(height: 24),
                       ],
                     ),

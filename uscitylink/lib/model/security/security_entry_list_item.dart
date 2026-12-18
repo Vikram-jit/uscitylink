@@ -11,6 +11,7 @@ class SecurityEntryListItem {
   String? loadType;
   String? driverNames;
   String? security;
+  int imageCount = 0; // gate photos on this entry
 
   SecurityEntryListItem({
     this.id,
@@ -40,5 +41,6 @@ class SecurityEntryListItem {
     loadType = json['loadType'];
     driverNames = json['driverNames'];
     security = json['security'];
+    imageCount = (json['imageCount'] as num?)?.toInt() ?? 0;
   }
 }

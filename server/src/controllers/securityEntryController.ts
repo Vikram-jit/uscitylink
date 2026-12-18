@@ -558,9 +558,29 @@ export async function getEntries(req: Request, res: Response): Promise<any> {
     );
 
     const nameById = await resolveDriverNames(rows, "driverId");
+
+    // Gate photo count per row (one grouped query for the page) so the list can
+    // show a photo badge. A failure here only hides the badge.
+    const photoCount = new Map<number, number>();
+    if (rows.length > 0) {
+      try {
+        const counts = await secondarySequelize.query<{ entryId: number; n: number }>(
+          `SELECT daily_vehicle_entry_id AS entryId, COUNT(*) AS n
+           FROM daily_vehicle_entry_images
+           WHERE daily_vehicle_entry_id IN (:ids)
+           GROUP BY daily_vehicle_entry_id`,
+          { replacements: { ids: rows.map((r) => r.id) }, type: QueryTypes.SELECT }
+        );
+        for (const c of counts) photoCount.set(Number(c.entryId), Number(c.n));
+      } catch (countErr: any) {
+        console.error("Entry photo count error:", countErr?.message || countErr);
+      }
+    }
+
     const entries = rows.map((row) => ({
       ...row,
       driverNames: driverNamesFor(row.driverId, nameById),
+      imageCount: photoCount.get(Number(row.id)) ?? 0,
     }));
 
     return res.status(200).json({

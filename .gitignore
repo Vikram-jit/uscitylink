@@ -11,3 +11,5 @@ server/config/config.json
 
 # Apple APNs auth keys (voice-call VoIP push) — secret
 server/config/*.p8
+
+.DS_Store

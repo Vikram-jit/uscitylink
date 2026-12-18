@@ -7,6 +7,7 @@ import 'package:uscitylink/model/security/security_truck_model.dart';
 import 'package:uscitylink/model/security/trailer_status_check_result.dart';
 import 'package:uscitylink/services/security/pending_entry_queue.dart';
 import 'package:uscitylink/utils/utils.dart';
+import 'security_strings.dart';
 import 'widgets/address_autocomplete_field.dart';
 import 'widgets/choice_pills.dart';
 import 'widgets/compact_yes_no_toggle.dart';
@@ -19,6 +20,7 @@ import 'widgets/section_card.dart';
 import 'widgets/security_responsive.dart';
 import 'widgets/security_table.dart';
 import 'widgets/vehicle_search_field.dart';
+import 'widgets/voice_answer_button.dart';
 import 'widgets/yes_no_toggle.dart';
 import 'vehicle_entry_list_view.dart';
 
@@ -27,7 +29,7 @@ const _fuelOptions = ['empty', '1Q', 'half', '3Q', 'full'];
 String _fuelLabel(String v) {
   switch (v) {
     case 'empty':
-      return 'Empty';
+      return st('fuel_empty');
     case '1Q':
       return '1Q';
     case 'half':
@@ -35,7 +37,7 @@ String _fuelLabel(String v) {
     case '3Q':
       return '3Q';
     case 'full':
-      return 'Full';
+      return st('fuel_full');
     default:
       return v;
   }
@@ -78,6 +80,60 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
 
   bool get _loadingList =>
       _controller.loadingFormData.value && _controller.trucks.isEmpty;
+
+  final _lang = SecurityLang.to;
+
+  /// "Speak to fill" mic at the top of a card (same as the step-by-step screens):
+  /// the guard speaks in Punjabi or English and that card's answers are filled.
+  List<Widget> _voice(String step) => [
+        VoiceAnswerButton(
+          key: ValueKey('voice_$step'),
+          step: step,
+          color: _accentColor,
+          onFields: _applyVoice,
+        ),
+        const SizedBox(height: 14),
+      ];
+
+  List<String> _applyVoice(Map<String, dynamic> f) {
+    final filled = _controller.applyVoiceFields(f);
+    // Exit: a spoken trailer / empty-loaded answer gets the same "trailer not ready" check as a tap.
+    if (filled.contains('trailerId') || filled.contains('emptyLoaded')) {
+      _runTrailerReadinessCheck();
+    }
+    return filled;
+  }
+
+  /// EN | ਪੰਜਾਬੀ switch in the app bar. The choice is shared with the step-by-step screens.
+  Widget _langSwitch() {
+    Widget seg(String code, String text) {
+      final on = _lang.lang.value == code;
+      return GestureDetector(
+        onTap: () => _lang.setLang(code),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: on ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Text(text,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: on ? _accentColor : Colors.white)),
+        ),
+      );
+    }
+
+    return Obx(() => Container(
+          margin: const EdgeInsets.only(right: 10),
+          padding: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: Colors.white, width: 1.2),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [seg('en', 'EN'), seg('pa', 'ਪੰਜਾਬੀ')]),
+        ));
+  }
+
+  String get _title => st(widget.status == VehicleEntryStatus.entry ? 'entry_title' : 'exit_title');
 
   /// Phone: one scrolling list of cards. ListView only lays out the cards on
   /// screen, so the long form scrolls smoothly.
@@ -219,12 +275,15 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
           iconTheme: IconThemeData(
               color: Colors.white,
               size: SecurityResponsive.size(context, 24, 28)),
-          centerTitle: true,
-          title: Column(
+          centerTitle: false,
+          titleSpacing: 0,
+          actions: [Center(child: _langSwitch())],
+          title: Obx(() => Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                widget.status.label,
+                _title,
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 18,
@@ -233,7 +292,7 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
                 ),
               ),
               Text(
-                'Complete the inspection details below',
+                st('form_subtitle'),
                 style: TextStyle(
                   color: Colors.white.withOpacity(0.8),
                   fontSize: 12,
@@ -241,7 +300,7 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
                 ),
               ),
             ],
-          ),
+          )),
           shape: const RoundedRectangleBorder(
             borderRadius: BorderRadius.vertical(bottom: Radius.circular(24)),
           ),
@@ -249,6 +308,7 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
         // Never wait on the network here: the saved list shows at once and the
         // pickers say "Loading…" until the first list ever arrives.
         body: Obx(() {
+          _lang.lang.value; // rebuild the cards when EN / ਪੰਜਾਬੀ changes
           if (SecurityResponsive.isTablet(context)) return _tabletForm(context);
           if (!wide) return _phoneForm(side, gap);
           return SingleChildScrollView(
@@ -308,24 +368,25 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
 
   Widget _truckSection() {
     return SectionCard(
-      title: 'Truck Details',
+      title: st('sec_truck'),
       icon: Icons.local_shipping_rounded,
       accentColor: _accentColor,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          ..._voice('truckCard'),
           VehicleSearchField<SecurityTruckModel>(
-            label: 'Truck Number',
+            label: st('which_truck'),
             required: true,
             items: _controller.trucks,
             selected: _controller.selectedTruck.value,
             titleOf: (t) => t.number ?? '',
-            hint: _loadingList ? 'Loading trucks…' : 'Search truck number...',
+            hint: _loadingList ? st('loading_trucks') : st('search_truck'),
             onSelected: _controller.selectTruck,
           ),
           const SizedBox(height: 14),
           LabeledDropdown<String>(
-            label: 'Truck Fuel',
+            label: st('truck_fuel'),
             required: true,
             value: _controller.truckFuel.value,
             options: _fuelOptions,
@@ -334,10 +395,10 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
           ),
           const SizedBox(height: 14),
           LabeledTextField(
-            label: 'Truck License Plate',
+            label: st('truck_plate'),
             required: true,
             controller: _controller.truckLicensePlateController,
-            hint: 'License plate number',
+            hint: st('plate_hint'),
           ),
         ],
       ),
@@ -347,30 +408,39 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
   Widget _inspectionChecklistSection() {
     final c = _controller;
     return SectionCard(
-      title: 'Inspection Checklist',
+      title: st('sec_checklist'),
       icon: Icons.fact_check_rounded,
       accentColor: _accentColor,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          ..._voice('truckChecks'),
           CompactYesNoToggle(
-              label: 'Truck Key Attached',
+              label: st('c_key'),
               required: true,
+              positiveLabel: st('yes'),
+              negativeLabel: st('no'),
               value: c.truckKeyAttached.value,
               onChanged: (v) => c.truckKeyAttached.value = v),
           CompactYesNoToggle(
-              label: 'Truck Matt',
+              label: st('c_mat'),
               required: true,
+              positiveLabel: st('yes'),
+              negativeLabel: st('no'),
               value: c.truckMatt.value,
               onChanged: (v) => c.truckMatt.value = v),
           CompactYesNoToggle(
-              label: 'Log Book Stand',
+              label: st('c_logstand'),
               required: true,
+              positiveLabel: st('yes'),
+              negativeLabel: st('no'),
               value: c.logBookStand.value,
               onChanged: (v) => c.logBookStand.value = v),
           CompactYesNoToggle(
-              label: 'Did Security Guard Inspect',
+              label: st('c_inspect'),
               required: true,
+              positiveLabel: st('yes'),
+              negativeLabel: st('no'),
               value: c.securityGuardInspect.value,
               onChanged: (v) => c.securityGuardInspect.value = v),
         ],
@@ -381,15 +451,16 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
   Widget _trailerSection() {
     final c = _controller;
     return SectionCard(
-      title: 'Trailer Details',
-      subtitle: c.hasTrailer ? null : 'Optional — leave blank for a truck-only entry',
+      title: st('sec_trailer'),
+      subtitle: c.hasTrailer ? null : st('trailer_optional'),
       icon: Icons.rv_hookup_rounded,
       accentColor: _accentColor,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          ..._voice('trailerPage'),
           VehicleSearchField<SecurityTrailerModel>(
-            label: 'Trailer Number',
+            label: st('trailer_number'),
             items: c.trailers,
             selected: c.selectedTrailer.value,
             titleOf: (t) => t.number ?? '',
@@ -408,7 +479,7 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
               spans.add(const TextSpan(text: ')'));
               return spans;
             },
-            hint: _loadingList ? 'Loading trailers…' : 'Search trailer number...',
+            hint: _loadingList ? st('loading_trailers') : st('search_trailer'),
             onSelected: (t) {
               c.selectTrailer(t);
               _runTrailerReadinessCheck();
@@ -417,7 +488,7 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
           if (c.hasTrailer) ...[
             const SizedBox(height: 14),
             LabeledDropdown<String>(
-              label: 'Trailer Fuel',
+              label: st('trailer_fuel'),
               required: true,
               value: c.trailerFuel.value,
               options: _fuelOptions,
@@ -426,18 +497,18 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
             ),
             const SizedBox(height: 14),
             LabeledTextField(
-              label: 'Trailer License Plate',
+              label: st('trailer_plate'),
               required: true,
               controller: c.trailerLicensePlateController,
             ),
             const SizedBox(height: 14),
             ChoicePills(
-              label: 'Empty or Loaded',
+              label: st('empty_or_loaded'),
               required: true,
               value: c.emptyLoaded.value,
-              options: const [
-                ChoicePillOption('empty', 'Empty', Color(0xFF6B7280)),
-                ChoicePillOption('loaded', 'Loaded', Color(0xFF2563EB)),
+              options: [
+                ChoicePillOption('empty', st('empty'), const Color(0xFF6B7280)),
+                ChoicePillOption('loaded', st('loaded'), const Color(0xFF2563EB)),
               ],
               onChanged: (v) {
                 c.emptyLoaded.value = v;
@@ -445,64 +516,76 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
               },
             ),
             const SizedBox(height: 18),
-            _groupHeader('Trailer Condition'),
+            _groupHeader(st('trailer_condition')),
             CompactYesNoToggle(
-                label: 'Spare Tyre',
+                label: st('c_spare'),
                 required: true,
+                positiveLabel: st('yes'),
+                negativeLabel: st('no'),
                 value: c.spareTyre.value,
                 onChanged: (v) => c.spareTyre.value = v),
             CompactYesNoToggle(
-                label: 'Fire Ext.',
+                label: st('c_fire'),
                 required: true,
+                positiveLabel: st('yes'),
+                negativeLabel: st('no'),
                 value: c.fireExt.value,
                 onChanged: (v) => c.fireExt.value = v),
             CompactYesNoToggle(
-                label: 'Warning Triangles',
+                label: st('c_triangles'),
                 required: true,
+                positiveLabel: st('yes'),
+                negativeLabel: st('no'),
                 value: c.warningTriangles.value,
                 onChanged: (v) => c.warningTriangles.value = v),
             CompactYesNoToggle(
-                label: 'Damage',
+                label: st('c_damage'),
                 required: true,
+                positiveLabel: st('yes'),
+                negativeLabel: st('no'),
                 value: c.damage.value,
                 onChanged: (v) => c.damage.value = v),
             if (c.damage.value == 'yes') ...[
               const SizedBox(height: 6),
               LabeledTextField(
-                label: 'Damage Description',
+                label: st('damage_describe'),
                 controller: c.damageDescriptionController,
                 maxLines: 3,
-                hint: 'Describe the damage...',
+                hint: st('damage_hint'),
               ),
             ],
             if (c.isLoaded) ...[
               const SizedBox(height: 14),
-              _groupHeader('Load Details'),
+              _groupHeader(st('load_details')),
               ChoicePills(
-                label: 'Load Type',
+                label: st('load_type'),
                 required: true,
                 value: c.loadType.value,
-                options: const [
-                  ChoicePillOption('refer', 'Refer', Color(0xFF0EA5E9)),
-                  ChoicePillOption('dry', 'Dry', Color(0xFF9333EA)),
+                options: [
+                  ChoicePillOption('refer', st('refer'), const Color(0xFF0EA5E9)),
+                  ChoicePillOption('dry', st('dry'), const Color(0xFF9333EA)),
                 ],
                 onChanged: (v) => c.loadType.value = v,
               ),
               const SizedBox(height: 4),
               CompactYesNoToggle(
-                  label: 'Seal',
+                  label: st('c_seal'),
                   required: true,
+                  positiveLabel: st('yes'),
+                  negativeLabel: st('no'),
                   value: c.seal.value,
                   onChanged: (v) => c.seal.value = v),
               CompactYesNoToggle(
-                  label: 'Any Alarm',
+                  label: st('c_alarm'),
                   required: true,
+                  positiveLabel: st('yes'),
+                  negativeLabel: st('no'),
                   value: c.alartm.value,
                   onChanged: (v) => c.alartm.value = v),
               if (c.isRefer) ...[
                 const SizedBox(height: 10),
                 LabeledTextField(
-                  label: 'Set Temp',
+                  label: st('set_temp'),
                   required: true,
                   controller: c.setTempController,
                   keyboardType: TextInputType.number,
@@ -510,7 +593,7 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
                 ),
                 const SizedBox(height: 14),
                 LabeledTextField(
-                  label: 'Running Temp',
+                  label: st('running_temp'),
                   required: true,
                   controller: c.runningTempController,
                   keyboardType: TextInputType.number,
@@ -520,10 +603,12 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
             ],
             if (c.isEmptyTrailer) ...[
               const SizedBox(height: 14),
-              _groupHeader('Load Details'),
+              _groupHeader(st('load_details')),
               CompactYesNoToggle(
-                  label: 'Load Locks',
+                  label: st('c_loadlocks'),
                   required: true,
+                  positiveLabel: st('yes'),
+                  negativeLabel: st('no'),
                   value: c.loadLocks.value,
                   onChanged: (v) => c.loadLocks.value = v),
             ],
@@ -536,17 +621,18 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
   Widget _deliverySection() {
     final c = _controller;
     return SectionCard(
-      title: 'Delivery Schedule',
+      title: st('sec_delivery'),
       subtitle: c.deliveryDistanceMiles.value == null
-          ? 'Select an address to auto-calculate departure time'
+          ? st('delivery_hint')
           : null,
       icon: Icons.route_rounded,
       accentColor: _accentColor,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          ..._voice('delivery'),
           AddressAutocompleteField(
-            label: 'Delivery Address',
+            label: st('delivery_address'),
             required: true,
             controller: c.deliveryAddressController,
             onPlaceSelected: c.applyPlaceDetails,
@@ -587,14 +673,14 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
           }),
           const SizedBox(height: 14),
           LabeledDateTimeField(
-            label: 'Deliver At',
+            label: st('deliver_at'),
             required: true,
             value: c.deliverAt.value,
             onChanged: c.setDeliverAt,
           ),
           const SizedBox(height: 14),
           LabeledDateTimeField(
-            label: 'Departure At (auto-calculated, editable)',
+            label: st('departure_edit'),
             value: c.departureAt.value,
             onChanged: (dt) => c.departureAt.value = dt,
           ),
@@ -606,44 +692,49 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
   Widget _notesSection() {
     final c = _controller;
     return SectionCard(
-      title: 'Notes & Sign-off',
+      title: st('sec_notes'),
       icon: Icons.edit_note_rounded,
       accentColor: _accentColor,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          ..._voice('driver'),
           Obx(() => DriverMultiSelectField(
-                label: 'Driver(s)',
+                label: st('drivers'),
                 drivers: c.drivers,
                 selectedIds: c.selectedDriverIds.toList(),
                 onChanged: (ids) => c.selectedDriverIds.value = ids,
               )),
           const SizedBox(height: 14),
           YesNoToggle(
-              label: 'Log Book OK?',
+              label: st('c_logbook'),
+              yesLabel: st('yes'),
+              noLabel: st('no'),
               value: c.logBookOk.value,
               onChanged: (v) => c.logBookOk.value = v),
           if (c.logBookOk.value == 'no') ...[
             const SizedBox(height: 14),
             LabeledDropdown<String>(
-              label: 'Log Book Remark',
+              label: st('logbook_remark'),
               value: c.logBookRemark.value,
               options: const ['Not provided by driver', 'Lost'],
-              labelBuilder: (v) => v,
+              labelBuilder: (v) => st(v == 'Lost' ? 'remark_lost' : 'remark_not_provided'),
               onChanged: (v) => c.logBookRemark.value = v,
             ),
           ],
           const SizedBox(height: 14),
           YesNoToggle(
-              label: 'Fuel Card',
+              label: st('c_fuelcard'),
+              yesLabel: st('yes'),
+              noLabel: st('no'),
               value: c.fuelCard.value,
               onChanged: (v) => c.fuelCard.value = v),
           if (c.fuelCard.value == 'no') ...[
             const SizedBox(height: 14),
             LabeledTextField(
-              label: 'Fuel Card Remark',
+              label: st('fuelcard_remark'),
               controller: c.fuelCardRemarkController,
-              hint: 'What happened to the fuel card?',
+              hint: st('fuelcard_remark'),
             ),
           ],
           const SizedBox(height: 14),
@@ -651,20 +742,20 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
             gap: 14,
             left: [
               LabeledTextField(
-                label: 'Description',
+                label: st('description'),
                 controller: c.descriptionController,
                 maxLines: 4,
-                hint: 'Any additional notes...',
+                hint: st('notes_hint'),
               ),
             ],
             right: [
               LabeledDropdown<String>(
-                label: 'Security',
+                label: st('security'),
                 required: true,
                 value: c.selectedSecurity.value,
                 options: kSecurityGuardOptions,
                 labelBuilder: (v) => v,
-                hint: 'Select Security',
+                hint: st('select_security'),
                 onChanged: (v) => c.selectedSecurity.value = v,
               ),
             ],
@@ -676,8 +767,8 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
 
   Widget _photosSection() {
     return SectionCard(
-      title: 'Photos',
-      subtitle: 'Optional',
+      title: st('q_photos'),
+      subtitle: st('optional'),
       icon: Icons.photo_camera_rounded,
       accentColor: _accentColor,
       child: EntryPhotosField(controller: _controller, accentColor: _accentColor),
@@ -692,13 +783,13 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
     if (!mounted) return;
     switch (outcome) {
       case SendOutcome.sent:
-        Utils.snackBar('Success', '${widget.status.label} saved.');
+        Utils.snackBar(st('saved'), _title);
         Get.off(() => VehicleEntryListView(status: widget.status));
       case SendOutcome.queued:
-        Utils.snackBar('Saved on phone', 'No internet. It will send by itself when the internet is back.');
+        Utils.snackBar(st('saved_offline'), st('saved_offline_sub'));
         Get.back();
       case SendOutcome.failed:
-        Utils.snackBar('Not saved', error ?? 'Please check the form and try again.');
+        Utils.snackBar(st('saved_failed'), error ?? st('check_form'));
     }
   }
 
@@ -1149,7 +1240,7 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
                         color: Colors.white, strokeWidth: 2.5),
                   )
                 : Text(
-                    'Submit ${widget.status.label}',
+                    st(widget.status == VehicleEntryStatus.entry ? 'submit_entry' : 'submit_exit'),
                     style: const TextStyle(
                         fontSize: 15, fontWeight: FontWeight.w700),
                   ),

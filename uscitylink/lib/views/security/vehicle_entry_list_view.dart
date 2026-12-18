@@ -276,6 +276,10 @@ extension on _VehicleEntryListViewState {
           Icon(Icons.local_shipping_rounded, size: 20, color: _accentColor),
           const SizedBox(width: 10),
           Flexible(child: SecurityCell.primary(e.truckNumber ?? '—')),
+          if (e.imageCount > 0) ...[
+            const SizedBox(width: 8),
+            _PhotoBadge(count: e.imageCount, color: _accentColor),
+          ],
         ]),
         hasTrailer ? SecurityCell.text(e.trailerNumber!, weight: FontWeight.w600) : SecurityCell.muted('No trailer'),
         parsed == null
@@ -496,11 +500,43 @@ class _EntryCard extends StatelessWidget {
                   ],
                 ),
               ),
+              if (entry.imageCount > 0) ...[
+                _PhotoBadge(count: entry.imageCount, color: accentColor),
+                const SizedBox(width: 4),
+              ],
               Icon(Icons.chevron_right_rounded,
                   color: Colors.grey.shade400, size: 20),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// "📷 3" — this entry has gate photos (open it to see them in the slider).
+class _PhotoBadge extends StatelessWidget {
+  final int count;
+  final Color color;
+
+  const _PhotoBadge({required this.count, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.photo_camera_rounded, size: 14, color: color),
+          const SizedBox(width: 4),
+          Text('$count',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color)),
+        ],
       ),
     );
   }

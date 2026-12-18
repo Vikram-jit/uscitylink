@@ -191,6 +191,7 @@
 				97C146EC1CF9000F007C117D /* Resources */,
 				9705A1C41CF9048500538489 /* Embed Frameworks */,
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
+				E1D5F00D2B1C4A7E9F3C0002 /* Check frameworks are for iPhone */,
 				A81ECCA42737DAD2F2A4C887 /* FlutterFire: "flutterfire upload-crashlytics-symbols" */,
 				7C8180ABF52AED7501FC24F3 /* [CP] Embed Pods Frameworks */,
 				26ED9DE7E4829C2BC1C87FC9 /* [CP] Copy Pods Resources */,
@@ -297,6 +298,22 @@
 			runOnlyForDeploymentPostprocessing = 1;
 			shellPath = /bin/sh;
 			shellScript = "# App Store Connect wants a dSYM for every embedded framework. PDFium (pdfrx) and\n# objective_c (Dart native asset) ship without one, so build one from the binary;\n# it carries the UUID that App Store Connect checks.\nfor name in PDFium objective_c; do\n  bin=\"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/${name}.framework/${name}\"\n  out=\"${DWARF_DSYM_FOLDER_PATH}/${name}.framework.dSYM\"\n  if [ -f \"$bin\" ] && [ ! -d \"$out\" ]; then\n    xcrun dsymutil \"$bin\" -o \"$out\" 2>/dev/null || echo \"warning: could not make dSYM for ${name}\"\n  fi\ndone\n";
+			showEnvVarsInLog = 0;
+		};
+		E1D5F00D2B1C4A7E9F3C0002 /* Check frameworks are for iPhone */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Check frameworks are for iPhone";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 1;
+			shellPath = /bin/sh;
+			shellScript = "# Archive guard: after a simulator run, build/native_assets can still hold the\n# simulator copy of Dart native frameworks (e.g. objective_c), and App Store\n# Connect rejects it. Stop the archive here with a clear fix instead.\nif [ \"$PLATFORM_NAME\" != \"iphoneos\" ]; then exit 0; fi\nbad=\"\"\nfor fw in \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}\"/*.framework; do\n  [ -d \"$fw\" ] || continue\n  name=$(basename \"$fw\" .framework)\n  bin=\"$fw/$name\"\n  [ -f \"$bin\" ] || continue\n  if xcrun vtool -show-build \"$bin\" 2>/dev/null | grep -q \"platform IOSSIMULATOR\"; then bad=\"$bad $name\"; fi\ndone\nif [ -n \"$bad\" ]; then\n  echo \"error: Simulator-only framework(s) in an iPhone archive:$bad. In uscitylink/ run: flutter clean && flutter build ios --release --no-codesign, then Archive again.\"\n  exit 1\nfi\n";
 			showEnvVarsInLog = 0;
 		};
 		3B06AD1E1E4923F5004D2608 /* Thin Binary */ = {

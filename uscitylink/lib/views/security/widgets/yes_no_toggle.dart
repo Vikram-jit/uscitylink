@@ -10,6 +10,8 @@ class YesNoToggle extends StatelessWidget {
   final String? value;
   final ValueChanged<String> onChanged;
   final bool required;
+  final String yesLabel;
+  final String noLabel;
 
   const YesNoToggle({
     super.key,
@@ -17,6 +19,8 @@ class YesNoToggle extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.required = false,
+    this.yesLabel = 'Yes',
+    this.noLabel = 'No',
   });
 
   @override
@@ -27,9 +31,9 @@ class YesNoToggle extends StatelessWidget {
       required: required,
       child: Row(
         children: [
-          Expanded(child: _pill('Yes', 'yes', const Color(0xFF16A34A), tablet)),
+          Expanded(child: _pill(yesLabel, 'yes', const Color(0xFF16A34A), tablet)),
           const SizedBox(width: 10),
-          Expanded(child: _pill('No', 'no', const Color(0xFFDC2626), tablet)),
+          Expanded(child: _pill(noLabel, 'no', const Color(0xFFDC2626), tablet)),
         ],
       ),
     );
