@@ -105,24 +105,37 @@ export async function uploadEntryImage(req: Request, res: Response): Promise<any
   }
 }
 
+/// Which question a gate photo answers (same values the web saves).
+export const ENTRY_IMAGE_CATEGORIES = ["seal", "temp", "alarm", "paperwork", "damage", "truck_alarm"] as const;
+export type EntryImageCategory = (typeof ENTRY_IMAGE_CATEGORIES)[number];
+
+function cleanCategory(v: unknown): EntryImageCategory | null {
+  return typeof v === "string" && (ENTRY_IMAGE_CATEGORIES as readonly string[]).includes(v)
+    ? (v as EntryImageCategory)
+    : null;
+}
+
 export interface EntryImageInput {
   key?: unknown;
+  category?: unknown;
   fileName?: unknown;
   mimeType?: unknown;
   size?: unknown;
 }
 
 /// Keeps only keys our upload endpoint could have produced, de-duplicated, capped.
-export function sanitizeEntryImages(input: unknown): {
+export interface CleanEntryImage {
   key: string;
   fileName: string | null;
   mimeType: string | null;
   size: number | null;
-}[] {
+  category: EntryImageCategory | null;
+}
+
+export function sanitizeEntryImages(input: unknown): CleanEntryImage[] {
   if (!Array.isArray(input)) return [];
   const seen = new Set<string>();
-  const out: { key: string; fileName: string | null; mimeType: string | null; size: number | null }[] =
-    [];
+  const out: CleanEntryImage[] = [];
   for (const raw of input as EntryImageInput[]) {
     const key = typeof raw === "string" ? raw : raw?.key;
     if (typeof key !== "string") continue;
@@ -136,6 +149,7 @@ export function sanitizeEntryImages(input: unknown): {
       fileName: typeof r.fileName === "string" ? r.fileName.slice(0, 255) : null,
       mimeType: typeof r.mimeType === "string" ? r.mimeType.slice(0, 100) : null,
       size: Number.isFinite(size) && size >= 0 ? Math.round(size) : null,
+      category: cleanCategory(r.category),
     });
     if (out.length >= MAX_ENTRY_IMAGES) break;
   }
@@ -154,14 +168,15 @@ export async function linkEntryImages(
     const img = clean[i];
     await secondarySequelize.query(
       `INSERT INTO daily_vehicle_entry_images
-        (daily_vehicle_entry_id, image, disk_bucket, file_name, mime_type, size, sort_order,
+        (daily_vehicle_entry_id, category, image, disk_bucket, file_name, mime_type, size, sort_order,
          uploaded_by, created_at, updated_at)
        VALUES
-        (:entryId, :image, :bucket, :fileName, :mimeType, :size, :sortOrder,
+        (:entryId, :category, :image, :bucket, :fileName, :mimeType, :size, :sortOrder,
          :uploadedBy, :now, :now)`,
       {
         replacements: {
           entryId,
+          category: img.category,
           image: img.key,
           bucket: ENTRY_IMAGE_BUCKET,
           fileName: img.fileName,
@@ -178,10 +193,30 @@ export async function linkEntryImages(
   return clean.length;
 }
 
+/// Short-lived signed GET URL for any object our S3 client can read (null on failure).
+export async function signedImageUrl(
+  bucket: string,
+  key: string,
+  expiresIn: number = URL_EXPIRY_SECONDS
+): Promise<string | null> {
+  try {
+    return await getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), {
+      expiresIn,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/// A single key our upload endpoint could have produced, or null.
+export function cleanEntryImageKey(input: unknown): string | null {
+  return sanitizeEntryImages([input])[0]?.key ?? null;
+}
+
 /// Photos of one entry with short-lived signed URLs (the bucket is private).
 export async function listEntryImages(entryId: number): Promise<any[]> {
   const rows: any[] = await secondarySequelize.query(
-    `SELECT id, image, disk_bucket AS bucket, file_name AS fileName, mime_type AS mimeType,
+    `SELECT id, category, image, disk_bucket AS bucket, file_name AS fileName, mime_type AS mimeType,
             size, created_at AS createdAt
      FROM daily_vehicle_entry_images
      WHERE daily_vehicle_entry_id = :entryId
@@ -202,6 +237,7 @@ export async function listEntryImages(entryId: number): Promise<any[]> {
       }
       return {
         id: r.id,
+        category: r.category ?? null,
         key: r.image,
         url,
         fileName: r.fileName,

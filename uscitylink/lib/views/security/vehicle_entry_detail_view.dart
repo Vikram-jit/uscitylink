@@ -234,6 +234,10 @@ class _VehicleEntryDetailViewState extends State<VehicleEntryDetailView> {
       ChecklistItem('Truck Key Attached', e.truckKeyAttached),
       ChecklistItem('Truck Matt', e.truckMatt),
       ChecklistItem('Log Book Stand', e.logBookStand),
+      if (!_blank(e.truckLogBook)) ChecklistItem('Log Book (Truck)', e.truckLogBook),
+      if (!_blank(e.prePass)) ChecklistItem('Pre Pass', e.prePass),
+      if (!_blank(e.truckPaperwork)) ChecklistItem('Paperwork', e.truckPaperwork),
+      if (!_blank(e.truckAlarm)) ChecklistItem('Any Alarm (Truck)', e.truckAlarm),
       ChecklistItem('Did Security Guard Inspect', e.securityGuardInspect),
     ];
 
@@ -250,6 +254,14 @@ class _VehicleEntryDetailViewState extends State<VehicleEntryDetailView> {
           DetailRow(label: 'Security Guard', value: e.security),
           const SizedBox(height: 10),
           ChecklistGrid(items: checklist),
+          if (e.truckLogBook == 'no' && !_blank(e.truckLogBookRemark)) ...[
+            const SizedBox(height: 10),
+            DetailRow(label: 'Truck Log Book Remark', value: e.truckLogBookRemark),
+          ],
+          if (e.truckAlarm == 'yes' && !_blank(e.truckAlarmDescription)) ...[
+            const SizedBox(height: 10),
+            DetailRow(label: 'Truck Alarm Details', value: e.truckAlarmDescription),
+          ],
         ],
       ),
     );
@@ -263,13 +275,17 @@ class _VehicleEntryDetailViewState extends State<VehicleEntryDetailView> {
       ChecklistItem('Damage', e.damage),
       // Kept for older entries that still have these set — no longer
       // collected on new submissions.
-      if (!_blank(e.anualInspection)) ChecklistItem('Annual Inspection', e.anualInspection),
+      if (!_blank(e.anualInspection)) ChecklistItem('Log Book (Trailer)', e.anualInspection),
       if (!_blank(e.registration)) ChecklistItem('Registration', e.registration),
       if (e.isLoaded) ...[
+        if (!_blank(e.bol)) ChecklistItem('BOL', e.bol),
+        if (!_blank(e.scale)) ChecklistItem('Scale', e.scale),
         ChecklistItem('Seal', e.seal),
-        ChecklistItem('Any Alarm', e.alartm),
       ],
-      if (e.emptyLoaded == 'empty') ChecklistItem('Load Locks', e.loadLocks),
+      if (e.isLoaded || !_blank(e.alartm)) ChecklistItem('Any Alarm (Trailer)', e.alartm),
+      if (!_blank(e.loadLocks))
+        ChecklistItem(e.loadLocks == 'sealed' ? 'Load Locks (Sealed)' : 'Load Locks', e.loadLocks,
+            positiveValue: e.loadLocks == 'sealed' ? 'sealed' : 'yes'),
     ];
 
     return SectionCard(
@@ -302,6 +318,22 @@ class _VehicleEntryDetailViewState extends State<VehicleEntryDetailView> {
           ],
           const SizedBox(height: 6),
           ChecklistGrid(items: checklist),
+          if (e.loadLocks == 'yes' && e.loadLockCount != null) ...[
+            const SizedBox(height: 10),
+            DetailRow(label: 'Load Lock Count', value: '${e.loadLockCount}'),
+          ],
+          if (e.alartm == 'yes' && !_blank(e.alarmDescription)) ...[
+            const SizedBox(height: 10),
+            DetailRow(label: 'Trailer Alarm Details', value: e.alarmDescription),
+          ],
+          if (!_blank(e.trailerPlateMatch)) ...[
+            const SizedBox(height: 10),
+            DetailRow(
+                label: 'Plate Photo Same?',
+                value: e.trailerPlateMatch == 'yes'
+                    ? 'Yes'
+                    : 'No — new photo taken'),
+          ],
           if (e.damage == 'yes' && !_blank(e.damageDescription)) ...[
             const SizedBox(height: 10),
             DetailRow(label: 'Damage Description', value: e.damageDescription),
@@ -343,7 +375,7 @@ class _VehicleEntryDetailViewState extends State<VehicleEntryDetailView> {
           if (!_blank(e.driverNames))
             DetailRow(label: 'Driver(s)', value: e.driverNames),
           if (!_blank(e.logBookRemark))
-            DetailRow(label: 'Log Book Remark', value: e.logBookRemark),
+            DetailRow(label: 'Trailer Log Book Remark', value: e.logBookRemark),
           DetailRow(label: 'Fuel Card', value: _yesNo(e.fuelCard)),
           if (e.fuelCard == 'no' && !_blank(e.fuelCardRemark))
             DetailRow(label: 'Fuel Card Remark', value: e.fuelCardRemark),

@@ -3,7 +3,15 @@ import { QueryTypes } from "sequelize";
 import moment from "moment-timezone";
 import { secondarySequelize } from "../sequelize";
 import { completeGateMessagesForEntry } from "../services/security/gateMessages";
-import { linkEntryImages, listEntryImages } from "./securityEntryImageController";
+import {
+  ENTRY_IMAGE_BUCKET,
+  cleanEntryImageKey,
+  linkEntryImages,
+  listEntryImages,
+  sanitizeEntryImages,
+  signedImageUrl,
+} from "./securityEntryImageController";
+import { sendSystemMessage } from "./messageV2Controller";
 
 export async function getEntryFormData(
   req: Request,
@@ -32,6 +40,7 @@ export async function getEntryFormData(
     // Matches Trailer::where('company_id',null)->where('deleted_at',null)->where('is_active','1')
     const trailers = await secondarySequelize.query<any>(
       `SELECT tr.id, tr.number, tr.license_plate_number AS licensePlateNumber,
+              tr.license_plate_image AS plateImage, tr.license_plate_image_bucket AS plateImageBucket,
               e.status AS latestEntryStatus, s.ready_status AS latestReadyStatus
        FROM trailers tr
        LEFT JOIN (SELECT trailer_id, MAX(id) AS max_id
@@ -48,8 +57,22 @@ export async function getEntryFormData(
       { type: QueryTypes.SELECT }
     );
 
+    // Current trailer license plate photo, so the guard can check "is it the same?".
+    // Signing is local (no S3 call per trailer).
+    await Promise.all(
+      trailers.map(async (t: any) => {
+        t.licensePlatePhotoUrl = t.plateImage
+          ? await signedImageUrl(t.plateImageBucket || YARD_S3_BUCKET, t.plateImage, PLATE_URL_SECONDS)
+          : null;
+        delete t.plateImage;
+        delete t.plateImageBucket;
+      })
+    );
+
     const drivers = await secondarySequelize.query<any>(
-      `SELECT id, name FROM drivers WHERE status = '1' AND deleted_at IS NULL ORDER BY name ASC`,
+      `SELECT id, name, driver_number AS driverNumber, phone_number AS phoneNumber,
+              licenseNumber
+       FROM drivers WHERE status = '1' AND deleted_at IS NULL ORDER BY name ASC`,
       { type: QueryTypes.SELECT }
     );
 
@@ -81,6 +104,11 @@ const YES_NO_FIELDS_WITH_TRAILER = [
   "damage",
 ];
 
+/// Bucket of Yard-M's default "s3" disk (trailers.license_plate_image_bucket NULL = this one).
+const YARD_S3_BUCKET = process.env.YARD_S3_BUCKET || "msyard";
+/// Form data is cached by the app for a while, so plate URLs live longer than entry photos.
+const PLATE_URL_SECONDS = 12 * 60 * 60;
+
 function isBlank(v: any): boolean {
   return v === undefined || v === null || v === "";
 }
@@ -107,6 +135,138 @@ function duplicateResponse(res: Response, existing: any) {
   });
 }
 
+/**
+ * A loaded (Dry or Refer) trailer was logged from the app, which has no Delivery
+ * Schedule section: send a System Message asking staff to add it on the web.
+ * Returns the message body when one was sent.
+ */
+export async function notifyDeliveryScheduleNeeded(
+  b: any,
+  entryId: number | string,
+  now: Date | string = new Date()
+): Promise<string | null> {
+  const hasTrailer = b?.trailerId !== undefined && b?.trailerId !== null && String(b.trailerId).trim() !== "";
+  const loadType = String(b?.loadType ?? "").toLowerCase();
+  if (!hasTrailer || b?.emptyLoaded !== "loaded" || (loadType !== "dry" && loadType !== "refer")) {
+    return null;
+  }
+
+  const numberOf = async (table: "trucks" | "trailers", id: any): Promise<string | null> => {
+    if (id === undefined || id === null || id === "") return null;
+    const rows = await secondarySequelize.query<{ number: string }>(
+      `SELECT number FROM ${table} WHERE id = :id LIMIT 1`,
+      { replacements: { id }, type: QueryTypes.SELECT }
+    );
+    return rows[0]?.number != null ? String(rows[0].number) : null;
+  };
+  const trailerNumber = (await numberOf("trailers", b.trailerId)) ?? `#${b.trailerId}`;
+  const truckNumber = await numberOf("trucks", b.truckId);
+
+  const action = b.status === "depart" ? "Exit" : "Entry";
+  // createEntry's `now` is already Pacific wall time ("YYYY-MM-DD HH:mm:ss", no zone).
+  const at = (typeof now === "string"
+    ? moment.tz(now, "YYYY-MM-DD HH:mm:ss", "America/Los_Angeles")
+    : moment(now).tz("America/Los_Angeles")
+  ).format("MM/DD/YYYY hh:mm A");
+  const webUrl = (process.env.YARD_WEB_URL || "").replace(/\/+$/, "");
+
+  const body =
+    `Delivery Schedule needed — Security logged a LOADED trailer from the app.\n` +
+    `Trailer: ${trailerNumber}` +
+    (truckNumber ? ` · Truck: ${truckNumber}` : "") +
+    ` · Load: ${loadType === "refer" ? "Refer" : "Dry"} · ${action} at ${at} PT\n` +
+    `Entry #${entryId}. Please update the DELIVERY SCHEDULE for this entry on the web ` +
+    `(Security → Daily Vehicle Entry → Edit).` +
+    (webUrl ? `\n${webUrl}/security/daily/vehicle/entry/depart/edit?vehicle=${entryId}` : "");
+
+  await sendSystemMessage(body);
+  return body;
+}
+
+async function trailerHasPlate(trailerId: unknown): Promise<boolean> {
+  const rows: any[] = await secondarySequelize.query(
+    `SELECT license_plate_image AS image FROM trailers WHERE id = :id LIMIT 1`,
+    { replacements: { id: trailerId }, type: QueryTypes.SELECT }
+  );
+  return !isBlank(rows[0]?.image);
+}
+
+/// Mirrors Yard-M Trailer::setLicensePlatePhoto(): current photo on the trailer + a history row.
+export async function setTrailerPlatePhoto(
+  trailerId: unknown,
+  key: string,
+  entryId: number,
+  userId: unknown,
+  securityName: unknown,
+  now: string
+): Promise<void> {
+  await secondarySequelize.query(
+    `UPDATE trailers SET license_plate_image = :key, license_plate_image_bucket = :bucket,
+            updated_at = :now WHERE id = :id`,
+    { replacements: { key, bucket: ENTRY_IMAGE_BUCKET, now, id: trailerId }, type: QueryTypes.UPDATE }
+  );
+  const uid = Number(userId);
+  await secondarySequelize.query(
+    `INSERT INTO trailer_license_plate_photos
+      (trailer_id, image, disk_bucket, source, daily_vehicle_entry_id,
+       uploaded_by_type, uploaded_by_id, uploaded_by_name, created_at, updated_at)
+     VALUES
+      (:trailerId, :key, :bucket, 'security_app', :entryId,
+       'app_user', :uid, :name, :now, :now)`,
+    {
+      replacements: {
+        trailerId,
+        key,
+        bucket: ENTRY_IMAGE_BUCKET,
+        entryId,
+        uid: Number.isFinite(uid) && uid > 0 ? uid : null,
+        name: typeof securityName === "string" ? securityName.slice(0, 255) : null,
+        now,
+      },
+      type: QueryTypes.INSERT,
+    }
+  );
+}
+
+/// Mirrors Yard-M DailyVehicleEntryController::notifyLoadedTrailerWithoutBol().
+export async function notifyLoadedTrailerWithoutBol(b: any): Promise<string> {
+  const numberOf = async (table: "trucks" | "trailers", id: any): Promise<string | null> => {
+    if (isBlank(id)) return null;
+    const rows = await secondarySequelize.query<{ number: string }>(
+      `SELECT number FROM ${table} WHERE id = :id LIMIT 1`,
+      { replacements: { id }, type: QueryTypes.SELECT }
+    );
+    return rows[0]?.number != null ? String(rows[0].number) : null;
+  };
+  const trailerNumber = (await numberOf("trailers", b.trailerId)) ?? String(b.trailerId);
+  const truckNumber = await numberOf("trucks", b.truckId);
+  const actionText = b.status === "depart" ? "departed from" : "entered";
+  const body =
+    `Hello Dispatch Team,\n\nTrailer number: ${trailerNumber}` +
+    (truckNumber ? ` (Truck number: ${truckNumber})` : "") +
+    ` has ${actionText} the yard LOADED but this trailer does not have paperwork (no BOL). Please take the necessary action.`;
+  await sendSystemMessage(body);
+  return body;
+}
+
+/// Mirrors the chat part of Yard-M DailyVehicleEntryController::notifyTrailerWithoutLoadLock()
+/// (same text, sent as the system001 System Message). The web's SMS/email copies of this alert
+/// use Yard-M-only providers and are not sent from here.
+export async function notifyTrailerWithoutLoadLock(b: any): Promise<string> {
+  let trailerNumber = String(b.trailerId);
+  if (!isBlank(b.trailerId)) {
+    const rows = await secondarySequelize.query<{ number: string }>(
+      `SELECT number FROM trailers WHERE id = :id LIMIT 1`,
+      { replacements: { id: b.trailerId }, type: QueryTypes.SELECT }
+    );
+    if (rows[0]?.number != null) trailerNumber = String(rows[0].number);
+  }
+  const actionText = b.status === "entry" ? "entered" : "departed";
+  const body = `Trailer (${trailerNumber}) has ${actionText} without a load lock. Kindly inspect and take the necessary action.`;
+  await sendSystemMessage(body);
+  return body;
+}
+
 export async function createEntry(req: Request, res: Response): Promise<any> {
   const clientRef = cleanClientRef(req.body?.clientRef);
   try {
@@ -129,28 +289,81 @@ export async function createEntry(req: Request, res: Response): Promise<any> {
       if (isBlank(b[field])) errors.push(`The ${field} field is required.`);
     }
 
+    // App builds that send formVersion >= 2 follow the same trailer rules as the web
+    // security dashboard (empty add-ons, BOL, seal/temp/alarm photos). Older builds keep
+    // the old rules so their saved/queued entries still go through.
+    const v2 = Number(b.formVersion) >= 2;
     const hasTrailer = !isBlank(b.trailerId);
+    const isLoaded = b.emptyLoaded === "loaded";
+    const isEmpty = b.emptyLoaded === "empty";
+    const sealedLoaded = v2 && hasTrailer && isLoaded && b.seal === "yes";
+    const images = sanitizeEntryImages(b.images);
+    const hasPhoto = (category: string) => images.some((i) => i.category === category);
+
     if (hasTrailer) {
       if (isBlank(b.trailerFuel)) errors.push("The trailer fuel field is required.");
       if (isBlank(b.trailerLicensePlate))
         errors.push("The trailer license plate field is required.");
       if (isBlank(b.emptyLoaded)) errors.push("The empty/loaded field is required.");
-      for (const field of YES_NO_FIELDS_WITH_TRAILER) {
+      const yesNoFields = v2
+        ? ["fireExt", "warningTriangles", ...(isEmpty ? ["spareTyre", "registration", "damage"] : [])]
+        : YES_NO_FIELDS_WITH_TRAILER;
+      for (const field of yesNoFields) {
         if (isBlank(b[field])) errors.push(`The ${field} field is required.`);
       }
     }
 
-    const isLoaded = b.emptyLoaded === "loaded";
-    const isEmpty = b.emptyLoaded === "empty";
+    // Truck Inspection: Pre Pass and truck Paperwork (same as the web).
+    if (v2) {
+      if (!["yes", "no"].includes(b.prePass)) errors.push("Answer Pre Pass in the Truck Inspection.");
+      if (!["yes", "no"].includes(b.truckPaperwork))
+        errors.push("Answer Paperwork in the Truck Inspection.");
+      if (!["yes", "no"].includes(b.truckLogBook)) errors.push("Answer Log Book in the Truck Inspection.");
+      if (!["yes", "no"].includes(b.truckAlarm)) errors.push("Answer Any Alarm in the Truck Inspection.");
+      if (b.truckAlarm === "yes") {
+        if (isBlank(b.truckAlarmDescription)) errors.push("Enter the truck alarm details.");
+        if (!hasPhoto("truck_alarm")) errors.push("Upload a photo of the truck alarm.");
+      }
+    }
+
+    if (v2 && hasTrailer) {
+      if (!["yes", "no"].includes(b.anualInspection)) errors.push("Answer Log Book for the trailer.");
+      // Trailer Any Alarm: asked whenever a trailer is picked.
+      if (!["yes", "no"].includes(b.alartm)) errors.push("Answer Any Alarm for the trailer.");
+      if (b.alartm === "yes") {
+        if (isBlank(b.alarmDescription)) errors.push("Enter the alarm details.");
+        if (!hasPhoto("alarm")) errors.push("Upload a photo of the alarm.");
+      }
+      if (isLoaded) {
+        if (!["yes", "no"].includes(b.bol)) errors.push('Answer "Do you have BOL?" for the loaded trailer.');
+        if (!["yes", "no"].includes(b.scale)) errors.push("Answer Scale for the loaded trailer.");
+        if (b.seal === "yes" && !hasPhoto("seal")) errors.push("Upload a photo of the trailer seal.");
+        if (b.loadType === "refer" && !hasPhoto("temp")) errors.push("Upload a photo of the set / running temp.");
+      }
+      if (isEmpty) {
+        if (b.registration === "yes" && !hasPhoto("paperwork"))
+          errors.push("Upload a photo of the trailer side where the registration is attached.");
+        if (b.damage === "yes" && !hasPhoto("damage")) errors.push("Upload a photo of the damage.");
+      }
+      if (isEmpty || sealedLoaded) {
+        const allowed = sealedLoaded ? ["yes", "no", "sealed"] : ["yes", "no"];
+        if (isBlank(b.loadLocks)) errors.push("The load locks field is required.");
+        else if (!allowed.includes(b.loadLocks)) errors.push("The load locks answer is not valid.");
+        if (b.loadLocks === "yes") {
+          const n = Number(b.loadLockCount);
+          if (!Number.isInteger(n) || n < 1 || n > 50)
+            errors.push("Enter how many load locks are on the trailer.");
+        }
+      }
+    }
 
     if (hasTrailer && isLoaded) {
       if (isBlank(b.loadType)) errors.push("The load type field is required.");
       if (isBlank(b.seal)) errors.push("The seal field is required.");
       if (isBlank(b.alartm)) errors.push("The alarm field is required.");
-      if (isBlank(b.deliveryAddress))
-        errors.push("The delivery address field is required.");
-      if (isBlank(b.deliverAt)) errors.push("The deliver at field is required.");
-      else {
+      // Delivery Schedule is filled on the web dashboard only; the app no longer sends it.
+      // If an (older) app still sends Deliver At, it must not be in the past.
+      if (!isBlank(b.deliverAt)) {
         const deliverAt = moment.tz(b.deliverAt, "America/Los_Angeles");
         if (deliverAt.isValid() && deliverAt.isBefore(moment.tz("America/Los_Angeles"))) {
           errors.push("The deliver at time cannot be in the past.");
@@ -162,13 +375,43 @@ export async function createEntry(req: Request, res: Response): Promise<any> {
       }
     }
 
-    if (hasTrailer && isEmpty) {
+    if (!v2 && hasTrailer && isEmpty) {
       if (isBlank(b.loadLocks)) errors.push("The load locks field is required.");
+    }
+
+    // Trailer license plate check. Only apps that know about it send trailerPlateMatch;
+    // older builds skip the check entirely.
+    //  - trailer has a photo on file: "yes" (same) or "no" (changed → new photo required)
+    //  - no photo on file: the guard may add one (optional)
+    const plateCheck = hasTrailer && Object.prototype.hasOwnProperty.call(b, "trailerPlateMatch");
+    const plateMatchRaw = isBlank(b.trailerPlateMatch) ? null : String(b.trailerPlateMatch);
+    const platePhotoKey = plateCheck ? cleanEntryImageKey(b.trailerPlatePhoto) : null;
+    let trailerHasPlatePhoto = false;
+    if (plateCheck) {
+      trailerHasPlatePhoto = await trailerHasPlate(b.trailerId);
+      if (plateMatchRaw !== null && !["yes", "no"].includes(plateMatchRaw)) {
+        errors.push("The trailer plate match field must be yes or no.");
+      }
+      if (plateMatchRaw === "no" && !platePhotoKey) {
+        errors.push("Please upload a new photo of the trailer license plate.");
+      }
+      if (!isBlank(b.trailerPlatePhoto) && !platePhotoKey) {
+        errors.push("The trailer license plate photo is invalid. Please upload it again.");
+      }
     }
 
     if (errors.length > 0) {
       return res.status(400).json({ status: false, message: errors[0], errors });
     }
+
+    // What is saved on the entry: yes / no, or "new" when the first photo was added.
+    // A photo with no answer (the app's cached form had no photo on file) counts as a change.
+    let trailerPlateMatch: string | null = null;
+    if (plateCheck) {
+      if (plateMatchRaw) trailerPlateMatch = plateMatchRaw;
+      else if (platePhotoKey) trailerPlateMatch = trailerHasPlatePhoto ? "no" : "new";
+    }
+    const replacePlatePhoto = !!platePhotoKey && trailerPlateMatch !== "yes";
 
     const now = moment.tz("America/Los_Angeles").format("YYYY-MM-DD HH:mm:ss");
     const today = moment.tz("America/Los_Angeles").format("YYYY-MM-DD");
@@ -180,22 +423,26 @@ export async function createEntry(req: Request, res: Response): Promise<any> {
 
     const keepTemp = hasTrailer && isLoaded && b.loadType === "refer";
     const keepSeal = hasTrailer && isLoaded;
-    const keepLoadLocks = hasTrailer && isEmpty;
+    const keepLoadLocks = hasTrailer && (isEmpty || sealedLoaded);
+    // v2: spare tire / paperwork / damage are asked only for an empty trailer.
+    const keepEmptyAddons = hasTrailer && (!v2 || isEmpty);
 
     const insertResult: any = await secondarySequelize.query(
       `INSERT INTO daily_vehicle_entries
         (client_ref, date, truck_id, truck_license_plate, driver_id, trailer_id, empty_loaded, load_type,
-         truck_fuel, trailer_fuel, alartm, spare_tyre,
-         truck_key_attached, truck_matt, log_book_stand, security_guard_inspect, log_book_remark,
+         truck_fuel, trailer_fuel, alartm, alarm_description, spare_tyre, registration, bol, scale, load_lock_count,
+         anual_inspection, truck_log_book, truck_log_book_remark, truck_alarm, truck_alarm_description,
+         truck_key_attached, truck_matt, log_book_stand, pre_pass, truck_paperwork, security_guard_inspect, log_book_remark,
          load_locak, seal, fire_ext, warning_triangles, fuel_card, fuel_card_remark,
-         damage, damage_description, trailer_license_plate, set_temp, running_temp,
+         damage, damage_description, trailer_license_plate, trailer_plate_match, set_temp, running_temp,
          status, description, security, created_at, updated_at)
        VALUES
         (:clientRef, :date, :truckId, :truckLicensePlate, :driverId, :trailerId, :emptyLoaded, :loadType,
-         :truckFuel, :trailerFuel, :alartm, :spareTyre,
-         :truckKeyAttached, :truckMatt, :logBookStand, :securityGuardInspect, :logBookRemark,
+         :truckFuel, :trailerFuel, :alartm, :alarmDescription, :spareTyre, :registration, :bol, :scale, :loadLockCount,
+         :anualInspection, :truckLogBook, :truckLogBookRemark, :truckAlarm, :truckAlarmDescription,
+         :truckKeyAttached, :truckMatt, :logBookStand, :prePass, :truckPaperwork, :securityGuardInspect, :logBookRemark,
          :loadLocks, :seal, :fireExt, :warningTriangles, :fuelCard, :fuelCardRemark,
-         :damage, :damageDescription, :trailerLicensePlate, :setTemp, :runningTemp,
+         :damage, :damageDescription, :trailerLicensePlate, :trailerPlateMatch, :setTemp, :runningTemp,
          :status, :description, :security, :createdAt, :updatedAt)`,
       {
         replacements: {
@@ -209,22 +456,38 @@ export async function createEntry(req: Request, res: Response): Promise<any> {
           loadType: hasTrailer && isLoaded ? b.loadType ?? null : null,
           truckFuel: b.truckFuel ?? null,
           trailerFuel: hasTrailer ? b.trailerFuel ?? null : null,
-          alartm: keepSeal ? b.alartm ?? null : null,
-          spareTyre: hasTrailer ? b.spareTyre ?? null : null,
+          // v2: the trailer alarm is asked for Empty and Loaded trailers.
+          alartm: (v2 ? hasTrailer : keepSeal) ? b.alartm ?? null : null,
+          alarmDescription:
+            v2 && hasTrailer && b.alartm === "yes" ? String(b.alarmDescription ?? "").slice(0, 2000) || null : null,
+          scale: v2 && hasTrailer && isLoaded ? b.scale ?? null : null,
+          anualInspection: v2 && hasTrailer ? b.anualInspection ?? null : null,
+          truckLogBook: v2 ? b.truckLogBook ?? null : null,
+          truckLogBookRemark: v2 && b.truckLogBook === "no" ? b.truckLogBookRemark ?? null : null,
+          truckAlarm: v2 ? b.truckAlarm ?? null : null,
+          truckAlarmDescription:
+            v2 && b.truckAlarm === "yes" ? String(b.truckAlarmDescription ?? "").slice(0, 2000) || null : null,
+          spareTyre: keepEmptyAddons ? b.spareTyre ?? null : null,
+          registration: v2 && hasTrailer && isEmpty ? b.registration ?? null : null,
+          bol: v2 && hasTrailer && isLoaded ? b.bol ?? null : null,
+          loadLockCount: v2 && keepLoadLocks && b.loadLocks === "yes" ? Number(b.loadLockCount) : null,
           truckKeyAttached: b.truckKeyAttached ?? null,
           truckMatt: b.truckMatt ?? null,
           logBookStand: b.logBookStand ?? null,
+          prePass: v2 ? b.prePass ?? null : null,
+          truckPaperwork: v2 ? b.truckPaperwork ?? null : null,
           securityGuardInspect: b.securityGuardInspect ?? null,
-          logBookRemark: b.logBookRemark ?? null,
+          logBookRemark: v2 ? (b.anualInspection === "no" ? b.logBookRemark ?? null : null) : b.logBookRemark ?? null,
           loadLocks: keepLoadLocks ? b.loadLocks ?? null : null,
           seal: keepSeal ? b.seal ?? null : null,
           fireExt: hasTrailer ? b.fireExt ?? null : null,
           warningTriangles: hasTrailer ? b.warningTriangles ?? null : null,
           fuelCard: b.fuelCard ?? null,
           fuelCardRemark: b.fuelCardRemark ?? null,
-          damage: hasTrailer ? b.damage ?? null : null,
-          damageDescription: b.damage === "yes" ? b.damageDescription ?? null : null,
+          damage: keepEmptyAddons ? b.damage ?? null : null,
+          damageDescription: keepEmptyAddons && b.damage === "yes" ? b.damageDescription ?? null : null,
           trailerLicensePlate: hasTrailer ? b.trailerLicensePlate ?? null : null,
+          trailerPlateMatch,
           setTemp: keepTemp ? b.setTemp ?? null : null,
           runningTemp: keepTemp ? b.runningTemp ?? null : null,
           status: b.status,
@@ -286,6 +549,33 @@ export async function createEntry(req: Request, res: Response): Promise<any> {
       console.error("Entry image link error:", imageErr?.message || imageErr);
     }
 
+    // New trailer plate photo becomes the trailer's current one; the old one stays in history.
+    if (replacePlatePhoto && platePhotoKey) {
+      try {
+        await setTrailerPlatePhoto(b.trailerId, platePhotoKey, entryId, req.user?.id, b.security, now);
+      } catch (plateErr: any) {
+        console.error("Trailer plate photo error:", plateErr?.message || plateErr);
+      }
+    }
+
+    // Loaded trailer without a BOL: alert dispatch as a System Message (same text as the web).
+    if (v2 && hasTrailer && isLoaded && b.bol === "no") {
+      try {
+        await notifyLoadedTrailerWithoutBol(b);
+      } catch (bolErr: any) {
+        console.error("BOL system message error:", bolErr?.message || bolErr);
+      }
+    }
+
+    // Empty trailer without a load lock: same alert as the web store().
+    if (hasTrailer && isEmpty && b.loadLocks === "no") {
+      try {
+        await notifyTrailerWithoutLoadLock(b);
+      } catch (lockErr: any) {
+        console.error("Load lock system message error:", lockErr?.message || lockErr);
+      }
+    }
+
     // Side effects (trailer sheet tracking + gate-message completion) mirror the web's
     // DailyVehicleEntryController::store() exactly, but are isolated here so a failure in
     // either (e.g. no matching message) can't block the core entry from having been saved.
@@ -293,6 +583,13 @@ export async function createEntry(req: Request, res: Response): Promise<any> {
       await applyGateSideEffects(b, entryId, today, now, req.user?.id);
     } catch (sideEffectErr: any) {
       console.error("Entry side-effect error:", sideEffectErr?.message || sideEffectErr);
+    }
+
+    // The app doesn't collect the Delivery Schedule (web only): ask staff to add it.
+    try {
+      await notifyDeliveryScheduleNeeded(b, entryId, now);
+    } catch (alertErr: any) {
+      console.error("Delivery schedule alert error:", alertErr?.message || alertErr);
     }
 
     return res.status(200).json({
@@ -544,7 +841,7 @@ export async function getEntries(req: Request, res: Response): Promise<any> {
     const rows = await secondarySequelize.query<any>(
       `SELECT e.id, e.date, e.created_at AS createdAt, e.status,
               e.truck_license_plate AS truckLicensePlate,
-              e.trailer_license_plate AS trailerLicensePlate,
+              e.trailer_license_plate AS trailerLicensePlate, e.trailer_plate_match AS trailerPlateMatch,
               e.empty_loaded AS emptyLoaded, e.load_type AS loadType,
               e.driver_id AS driverId, e.security,
               t.number AS truckNumber, tr.number AS trailerNumber
@@ -612,14 +909,17 @@ export async function getEntryById(req: Request, res: Response): Promise<any> {
               e.truck_id AS truckId, e.truck_fuel AS truckFuel,
               e.truck_license_plate AS truckLicensePlate,
               e.trailer_id AS trailerId, e.trailer_fuel AS trailerFuel,
-              e.trailer_license_plate AS trailerLicensePlate,
+              e.trailer_license_plate AS trailerLicensePlate, e.trailer_plate_match AS trailerPlateMatch,
               e.driver_id AS driverId, e.empty_loaded AS emptyLoaded, e.load_type AS loadType,
               e.truck_key_attached AS truckKeyAttached, e.truck_matt AS truckMatt,
-              e.log_book_stand AS logBookStand, e.security_guard_inspect AS securityGuardInspect,
+              e.log_book_stand AS logBookStand, e.pre_pass AS prePass, e.truck_paperwork AS truckPaperwork, e.security_guard_inspect AS securityGuardInspect,
               e.spare_tyre AS spareTyre, e.anual_inspection AS anualInspection,
               e.registration, e.damage, e.damage_description AS damageDescription,
               e.fire_ext AS fireExt, e.warning_triangles AS warningTriangles,
-              e.seal, e.alartm, e.load_locak AS loadLocks,
+              e.seal, e.alartm, e.load_locak AS loadLocks, e.load_lock_count AS loadLockCount,
+              e.bol, e.scale, e.alarm_description AS alarmDescription,
+              e.truck_log_book AS truckLogBook, e.truck_log_book_remark AS truckLogBookRemark,
+              e.truck_alarm AS truckAlarm, e.truck_alarm_description AS truckAlarmDescription,
               e.set_temp AS setTemp, e.running_temp AS runningTemp,
               e.log_book_remark AS logBookRemark, e.fuel_card AS fuelCard,
               e.fuel_card_remark AS fuelCardRemark, e.description, e.security,

@@ -17,6 +17,7 @@ import { MessageStaff } from "../models/MessageStaff";
 import Role from "../models/Role";
 import retry from "async-retry";
 import { messageToDriver } from "../sockets/messageHandler";
+import { getSystemProfileId } from "../services/security/gateMessages";
 
 export const getMessagesV2 = async (
   req: Request,
@@ -195,6 +196,16 @@ export const quickMessage = async (req: Request, res: Response): Promise<any> =>
       .json({ status: false, message: err.message || "Internal Server Error" });
   }
 };
+
+/**
+ * Post a System Message (as the system001 profile, to staff) — the same thing
+ * POST /messageV2/send-message does for driver_number=system001. Returns its id.
+ */
+export async function sendSystemMessage(body: string): Promise<string | null> {
+  const systemId = await getSystemProfileId();
+  if (!systemId) return null;
+  return driverMessageToStaff(systemId, QUICK_MESSAGE_CHANNEL, body);
+}
 
 /** "R": the message is saved as the driver's and delivered to staff. Returns its id. */
 async function driverMessageToStaff(userProfileId: string, channelId: string, body: string): Promise<string> {

@@ -76,6 +76,17 @@ class SecurityEntryDetail {
   String? loadLocks;
   String? setTemp;
   String? runningTemp;
+  int? loadLockCount;
+  String? bol;
+  String? scale;
+  String? alarmDescription;
+  String? prePass;
+  String? truckPaperwork;
+  String? truckLogBook;
+  String? truckLogBookRemark;
+  String? truckAlarm;
+  String? truckAlarmDescription;
+  String? trailerPlateMatch;
 
   String? logBookRemark;
   String? fuelCard;
@@ -123,6 +134,19 @@ class SecurityEntryDetail {
     loadLocks = json['loadLocks'];
     setTemp = json['setTemp'];
     runningTemp = json['runningTemp'];
+    loadLockCount = json['loadLockCount'] is num
+        ? (json['loadLockCount'] as num).toInt()
+        : int.tryParse('${json['loadLockCount'] ?? ''}');
+    bol = json['bol'];
+    scale = json['scale'];
+    alarmDescription = json['alarmDescription'];
+    prePass = json['prePass'];
+    truckPaperwork = json['truckPaperwork'];
+    truckLogBook = json['truckLogBook'];
+    truckLogBookRemark = json['truckLogBookRemark'];
+    truckAlarm = json['truckAlarm'];
+    truckAlarmDescription = json['truckAlarmDescription'];
+    trailerPlateMatch = json['trailerPlateMatch'];
 
     logBookRemark = json['logBookRemark'];
     fuelCard = json['fuelCard'];
@@ -148,12 +172,14 @@ class SecurityEntryImage {
   final int? id;
   final String? url;
   final String? fileName;
+  final String? category;
 
-  SecurityEntryImage({this.id, this.url, this.fileName});
+  SecurityEntryImage({this.id, this.url, this.fileName, this.category});
 
   factory SecurityEntryImage.fromJson(Map<String, dynamic> json) => SecurityEntryImage(
         id: json['id'],
         url: json['url'],
         fileName: json['fileName'],
+        category: json['category'],
       );
 }

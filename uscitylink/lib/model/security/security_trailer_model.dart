@@ -18,12 +18,18 @@ class SecurityTrailerModel {
   String? latestEntryStatus;
   String? latestReadyStatus;
 
+  /// Signed URL of the trailer's current license plate photo (null = none on file).
+  String? licensePlatePhotoUrl;
+
+  bool get hasPlatePhoto => (licensePlatePhotoUrl ?? '').isNotEmpty;
+
   SecurityTrailerModel({
     this.id,
     this.number,
     this.licensePlateNumber,
     this.latestEntryStatus,
     this.latestReadyStatus,
+    this.licensePlatePhotoUrl,
   });
 
   SecurityTrailerModel.fromJson(Map<String, dynamic> json) {
@@ -32,6 +38,7 @@ class SecurityTrailerModel {
     licensePlateNumber = json['licensePlateNumber'];
     latestEntryStatus = json['latestEntryStatus'];
     latestReadyStatus = json['latestReadyStatus'];
+    licensePlatePhotoUrl = json['licensePlatePhotoUrl'];
   }
 
   /// e.g. "142 (In-Yard, Ready)" — mirrors the web's buildTrailerOption() label.

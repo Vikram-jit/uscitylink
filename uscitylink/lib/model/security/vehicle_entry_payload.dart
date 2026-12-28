@@ -52,6 +52,28 @@ class VehicleEntryPayload {
   /// Unique id for this entry from the app, so a re-send never saves it twice.
   String? clientRef;
 
+  /// Trailer license plate check: 'yes' (same as the photo on file), 'no' (changed),
+  /// or null (no photo on file). Sending the key tells the server this app knows the check.
+  String? trailerPlateMatch;
+
+  /// New plate photo already uploaded via /security/entries/images ({key, ...}).
+  Map<String, dynamic>? trailerPlatePhoto;
+
+  /// 2 = the server applies the web's trailer rules (empty add-ons, BOL, seal/temp/alarm photos).
+  int? formVersion;
+  String? registration; // Paper Work (empty trailer)
+  String? bol; // Do you have BOL? (loaded trailer)
+  int? loadLockCount;
+  String? alarmDescription;
+  String? prePass; // Truck Inspection
+  String? truckPaperwork; // Truck Inspection
+  String? truckLogBook; // Truck Inspection
+  String? truckLogBookRemark;
+  String? truckAlarm; // Truck Inspection
+  String? truckAlarmDescription;
+  String? scale; // loaded trailer
+  String? anualInspection; // trailer Log Book
+
   VehicleEntryPayload({
     required this.status,
     this.truckId,
@@ -95,6 +117,21 @@ class VehicleEntryPayload {
     this.departureAt,
     this.images = const [],
     this.clientRef,
+    this.trailerPlateMatch,
+    this.trailerPlatePhoto,
+    this.formVersion,
+    this.registration,
+    this.bol,
+    this.loadLockCount,
+    this.alarmDescription,
+    this.prePass,
+    this.truckPaperwork,
+    this.truckLogBook,
+    this.truckLogBookRemark,
+    this.truckAlarm,
+    this.truckAlarmDescription,
+    this.scale,
+    this.anualInspection,
   });
 
   Map<String, dynamic> toJson() {
@@ -141,6 +178,21 @@ class VehicleEntryPayload {
       'departureAt': departureAt,
       'images': images,
       'clientRef': clientRef,
+      'trailerPlateMatch': trailerPlateMatch,
+      'trailerPlatePhoto': trailerPlatePhoto,
+      'formVersion': formVersion,
+      'registration': registration,
+      'bol': bol,
+      'loadLockCount': loadLockCount,
+      'alarmDescription': alarmDescription,
+      'prePass': prePass,
+      'truckPaperwork': truckPaperwork,
+      'truckLogBook': truckLogBook,
+      'truckLogBookRemark': truckLogBookRemark,
+      'truckAlarm': truckAlarm,
+      'truckAlarmDescription': truckAlarmDescription,
+      'scale': scale,
+      'anualInspection': anualInspection,
     };
   }
 }

@@ -14,11 +14,19 @@ class EntryPhotosField extends StatelessWidget {
   final Color accentColor;
   final bool tablet;
 
+  /// Photos for one question (seal, temp, alarm, paperwork, damage); null = general photos.
+  final String? category;
+
+  /// Text shown before any photo is added (defaults to the general "optional" hint).
+  final String? emptyHint;
+
   const EntryPhotosField({
     super.key,
     required this.controller,
     required this.accentColor,
     this.tablet = false,
+    this.category,
+    this.emptyHint,
   });
 
   static final _picker = ImagePicker();
@@ -31,7 +39,7 @@ class EntryPhotosField extends StatelessWidget {
         maxWidth: 2000,
         maxHeight: 2000,
       );
-      if (shot != null) controller.addPhotos([File(shot.path)]);
+      if (shot != null) controller.addPhotos([File(shot.path)], category: category);
     } catch (e) {
       Utils.snackBar('Camera unavailable', 'Could not open the camera. Check camera permission.');
     }
@@ -44,7 +52,7 @@ class EntryPhotosField extends StatelessWidget {
         maxWidth: 2000,
         maxHeight: 2000,
       );
-      controller.addPhotos(picked.map((x) => File(x.path)).toList());
+      controller.addPhotos(picked.map((x) => File(x.path)).toList(), category: category);
     } catch (e) {
       Utils.snackBar('Photos unavailable', 'Could not open the photo library. Check permission.');
     }
@@ -78,12 +86,13 @@ class EntryPhotosField extends StatelessWidget {
           ],
         ),
         Obx(() {
-          final list = controller.photos.toList();
+          final list = controller.photos.where((p) => p.category == category).toList();
           if (list.isEmpty) {
             return Padding(
               padding: const EdgeInsets.only(top: 10),
               child: Text(
-                'Optional — add as many photos as needed. Each one uploads as soon as you add it.',
+                emptyHint ??
+                    'Optional — add as many photos as needed. Each one uploads as soon as you add it.',
                 style: TextStyle(fontSize: tablet ? 13.5 : 12, color: Colors.grey.shade500),
               ),
             );
@@ -106,7 +115,15 @@ class EntryPhotosField extends StatelessWidget {
               Wrap(
                 spacing: tablet ? 14 : 10,
                 runSpacing: tablet ? 14 : 10,
-                children: [for (final p in list) _PhotoTile(photo: p, size: thumb, controller: controller)],
+                children: [
+                  for (final p in list)
+                    EntryPhotoTile(
+                      photo: p,
+                      size: thumb,
+                      onRetry: () => controller.retryPhoto(p),
+                      onRemove: () => controller.removePhoto(p),
+                    ),
+                ],
               ),
             ],
           );
@@ -158,12 +175,20 @@ class EntryPhotosField extends StatelessWidget {
   }
 }
 
-class _PhotoTile extends StatelessWidget {
+/// One photo with its upload progress, retry on failure and a remove button.
+class EntryPhotoTile extends StatelessWidget {
   final EntryPhoto photo;
   final double size;
-  final VehicleEntryFormController controller;
+  final VoidCallback onRetry;
+  final VoidCallback onRemove;
 
-  const _PhotoTile({required this.photo, required this.size, required this.controller});
+  const EntryPhotoTile({
+    super.key,
+    required this.photo,
+    required this.size,
+    required this.onRetry,
+    required this.onRemove,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -220,7 +245,7 @@ class _PhotoTile extends StatelessWidget {
                         style: TextStyle(
                             color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700)),
                     _ => InkWell(
-                        onTap: () => controller.retryPhoto(photo),
+                        onTap: onRetry,
                         child: const Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -253,7 +278,7 @@ class _PhotoTile extends StatelessWidget {
                 shape: const CircleBorder(),
                 child: InkWell(
                   customBorder: const CircleBorder(),
-                  onTap: () => controller.removePhoto(photo),
+                  onTap: onRemove,
                   child: const Padding(
                     padding: EdgeInsets.all(4),
                     child: Icon(Icons.close_rounded, color: Colors.white, size: 16),

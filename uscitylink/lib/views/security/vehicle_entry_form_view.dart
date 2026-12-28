@@ -13,6 +13,8 @@ import 'widgets/choice_pills.dart';
 import 'widgets/compact_yes_no_toggle.dart';
 import 'widgets/driver_multi_select_field.dart';
 import 'widgets/entry_photos_field.dart';
+import 'widgets/trailer_addon_field.dart';
+import 'widgets/trailer_plate_check_field.dart';
 import 'widgets/labeled_date_time_field.dart';
 import 'widgets/labeled_dropdown.dart';
 import 'widgets/labeled_text_field.dart';
@@ -143,7 +145,7 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
       _truckSection(),
       if (c.selectedTruck.value != null) _inspectionChecklistSection(),
       _trailerSection(),
-      if (c.hasTrailer && c.isLoaded) _deliverySection(),
+      if (VehicleEntryFormController.showDeliverySchedule && c.hasTrailer && c.isLoaded) _deliverySection(),
       _notesSection(),
       _photosSection(),
       Padding(
@@ -329,7 +331,9 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
                   ],
                   right: [
                     _trailerSection(),
-                    if (_controller.hasTrailer && _controller.isLoaded)
+                    if (VehicleEntryFormController.showDeliverySchedule &&
+                        _controller.hasTrailer &&
+                        _controller.isLoaded)
                       _deliverySection(),
                   ],
                 ),
@@ -436,13 +440,22 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
               negativeLabel: st('no'),
               value: c.logBookStand.value,
               onChanged: (v) => c.logBookStand.value = v),
+          TrailerAddonField(controller: c, part: TrailerAddonPart.truckLogBook, accentColor: _accentColor),
           CompactYesNoToggle(
-              label: st('c_inspect'),
+              label: st('c_prepass'),
               required: true,
               positiveLabel: st('yes'),
               negativeLabel: st('no'),
-              value: c.securityGuardInspect.value,
-              onChanged: (v) => c.securityGuardInspect.value = v),
+              value: c.prePass.value,
+              onChanged: (v) => c.prePass.value = v),
+          CompactYesNoToggle(
+              label: st('c_truck_paperwork'),
+              required: true,
+              positiveLabel: st('yes'),
+              negativeLabel: st('no'),
+              value: c.truckPaperwork.value,
+              onChanged: (v) => c.truckPaperwork.value = v),
+          TrailerAddonField(controller: c, part: TrailerAddonPart.truckAlarm, accentColor: _accentColor),
         ],
       ),
     );
@@ -502,6 +515,8 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
               controller: c.trailerLicensePlateController,
             ),
             const SizedBox(height: 14),
+            TrailerPlateCheckField(controller: c, accentColor: _accentColor),
+            const SizedBox(height: 14),
             ChoicePills(
               label: st('empty_or_loaded'),
               required: true,
@@ -517,13 +532,16 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
             ),
             const SizedBox(height: 18),
             _groupHeader(st('trailer_condition')),
-            CompactYesNoToggle(
-                label: st('c_spare'),
-                required: true,
-                positiveLabel: st('yes'),
-                negativeLabel: st('no'),
-                value: c.spareTyre.value,
-                onChanged: (v) => c.spareTyre.value = v),
+            if (c.isEmptyTrailer) ...[
+              CompactYesNoToggle(
+                  label: st('c_spare'),
+                  required: true,
+                  positiveLabel: st('yes'),
+                  negativeLabel: st('no'),
+                  value: c.spareTyre.value,
+                  onChanged: (v) => c.spareTyre.value = v),
+              TrailerAddonField(controller: c, part: TrailerAddonPart.paperwork, accentColor: _accentColor),
+            ],
             CompactYesNoToggle(
                 label: st('c_fire'),
                 required: true,
@@ -538,21 +556,36 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
                 negativeLabel: st('no'),
                 value: c.warningTriangles.value,
                 onChanged: (v) => c.warningTriangles.value = v),
-            CompactYesNoToggle(
-                label: st('c_damage'),
-                required: true,
-                positiveLabel: st('yes'),
-                negativeLabel: st('no'),
-                value: c.damage.value,
-                onChanged: (v) => c.damage.value = v),
-            if (c.damage.value == 'yes') ...[
-              const SizedBox(height: 6),
-              LabeledTextField(
-                label: st('damage_describe'),
-                controller: c.damageDescriptionController,
-                maxLines: 3,
-                hint: st('damage_hint'),
-              ),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.trailerLogBook, accentColor: _accentColor),
+            // Trailer Any Alarm: asked as soon as a trailer is picked.
+            if (c.asksTrailerAlarm) ...[
+              CompactYesNoToggle(
+                  label: st('c_alarm'),
+                  required: true,
+                  positiveLabel: st('yes'),
+                  negativeLabel: st('no'),
+                  value: c.alartm.value,
+                  onChanged: (v) => c.alartm.value = v),
+              TrailerAddonField(controller: c, part: TrailerAddonPart.alarm, accentColor: _accentColor),
+            ],
+            if (c.isEmptyTrailer) ...[
+              CompactYesNoToggle(
+                  label: st('c_damage'),
+                  required: true,
+                  positiveLabel: st('yes'),
+                  negativeLabel: st('no'),
+                  value: c.damage.value,
+                  onChanged: (v) => c.damage.value = v),
+              if (c.damage.value == 'yes') ...[
+                const SizedBox(height: 6),
+                LabeledTextField(
+                  label: st('damage_describe'),
+                  controller: c.damageDescriptionController,
+                  maxLines: 3,
+                  hint: st('damage_hint'),
+                ),
+              ],
+              TrailerAddonField(controller: c, part: TrailerAddonPart.damagePhotos, accentColor: _accentColor),
             ],
             if (c.isLoaded) ...[
               const SizedBox(height: 14),
@@ -568,6 +601,8 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
                 onChanged: (v) => c.loadType.value = v,
               ),
               const SizedBox(height: 4),
+              TrailerAddonField(controller: c, part: TrailerAddonPart.bol, accentColor: _accentColor),
+              TrailerAddonField(controller: c, part: TrailerAddonPart.scale, accentColor: _accentColor),
               CompactYesNoToggle(
                   label: st('c_seal'),
                   required: true,
@@ -575,13 +610,8 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
                   negativeLabel: st('no'),
                   value: c.seal.value,
                   onChanged: (v) => c.seal.value = v),
-              CompactYesNoToggle(
-                  label: st('c_alarm'),
-                  required: true,
-                  positiveLabel: st('yes'),
-                  negativeLabel: st('no'),
-                  value: c.alartm.value,
-                  onChanged: (v) => c.alartm.value = v),
+              TrailerAddonField(controller: c, part: TrailerAddonPart.sealPhotos, accentColor: _accentColor),
+              TrailerAddonField(controller: c, part: TrailerAddonPart.loadLocks, accentColor: _accentColor),
               if (c.isRefer) ...[
                 const SizedBox(height: 10),
                 LabeledTextField(
@@ -599,18 +629,13 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
                   keyboardType: TextInputType.number,
                   hint: '°F',
                 ),
+                TrailerAddonField(controller: c, part: TrailerAddonPart.tempPhotos, accentColor: _accentColor),
               ],
             ],
             if (c.isEmptyTrailer) ...[
               const SizedBox(height: 14),
               _groupHeader(st('load_details')),
-              CompactYesNoToggle(
-                  label: st('c_loadlocks'),
-                  required: true,
-                  positiveLabel: st('yes'),
-                  negativeLabel: st('no'),
-                  value: c.loadLocks.value,
-                  onChanged: (v) => c.loadLocks.value = v),
+              TrailerAddonField(controller: c, part: TrailerAddonPart.loadLocks, accentColor: _accentColor),
             ],
           ],
         ],
@@ -707,23 +732,6 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
               )),
           const SizedBox(height: 14),
           YesNoToggle(
-              label: st('c_logbook'),
-              yesLabel: st('yes'),
-              noLabel: st('no'),
-              value: c.logBookOk.value,
-              onChanged: (v) => c.logBookOk.value = v),
-          if (c.logBookOk.value == 'no') ...[
-            const SizedBox(height: 14),
-            LabeledDropdown<String>(
-              label: st('logbook_remark'),
-              value: c.logBookRemark.value,
-              options: const ['Not provided by driver', 'Lost'],
-              labelBuilder: (v) => st(v == 'Lost' ? 'remark_lost' : 'remark_not_provided'),
-              onChanged: (v) => c.logBookRemark.value = v,
-            ),
-          ],
-          const SizedBox(height: 14),
-          YesNoToggle(
               label: st('c_fuelcard'),
               yesLabel: st('yes'),
               noLabel: st('no'),
@@ -760,6 +768,14 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
               ),
             ],
           ),
+          // Moved here from the truck checklist: the guard signs off on the inspection.
+          CompactYesNoToggle(
+              label: st('c_inspect'),
+              required: true,
+              positiveLabel: st('yes'),
+              negativeLabel: st('no'),
+              value: c.securityGuardInspect.value,
+              onChanged: (v) => c.securityGuardInspect.value = v),
         ],
       ),
     );
@@ -805,7 +821,7 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
     final sections = <Widget>[
       _tabletTruck(++step),
       _tabletTrailer(++step),
-      if (c.hasTrailer && c.isLoaded) _tabletDelivery(++step),
+      if (VehicleEntryFormController.showDeliverySchedule && c.hasTrailer && c.isLoaded) _tabletDelivery(++step),
       SecurityFormSection(
         number: ++step,
         title: 'Photos',
@@ -879,8 +895,13 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
               _yn('Truck Key Attached', c.truckKeyAttached),
               _yn('Truck Matt', c.truckMatt),
               _yn('Log Book Stand', c.logBookStand),
-              _yn('Did Security Guard Inspect', c.securityGuardInspect),
+              _yn('Log Book OK? (Truck)', c.truckLogBook),
+              _yn('Pre Pass', c.prePass),
+              _yn('Paperwork', c.truckPaperwork),
+              _yn('Any Alarm (Truck)', c.truckAlarm),
             ]),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.truckLogBook, accentColor: _accentColor, tablet: true, extrasOnly: true),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.truckAlarm, accentColor: _accentColor, tablet: true, extrasOnly: true),
           ],
         ],
       ),
@@ -949,6 +970,8 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
           ]),
           if (c.hasTrailer) ...[
             const SizedBox(height: 20),
+            TrailerPlateCheckField(controller: c, accentColor: _accentColor, tablet: true),
+            const SizedBox(height: 20),
             SecurityFieldRow([
               ChoicePills(
                 label: 'Empty or Loaded',
@@ -995,18 +1018,23 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
                   hint: '°F',
                 ),
               ]),
+              TrailerAddonField(controller: c, part: TrailerAddonPart.tempPhotos, accentColor: _accentColor, tablet: true),
             ],
             const SecurityFormSubhead('Trailer checklist'),
             SecurityCheckGrid([
-              _yn('Spare Tyre', c.spareTyre),
+              if (c.isEmptyTrailer) _yn('Spare Tyre', c.spareTyre),
+              if (c.isEmptyTrailer) _yn('Registration', c.registration),
               _yn('Fire Ext.', c.fireExt),
               _yn('Warning Triangles', c.warningTriangles),
-              _yn('Damage', c.damage),
+              _yn('Log Book OK? (Trailer)', c.logBookOk),
+              if (c.isEmptyTrailer) _yn('Damage', c.damage),
+              if (c.isLoaded) _yn('Do you have BOL?', c.bol),
+              if (c.isLoaded) _yn('Scale', c.scale),
               if (c.isLoaded) _yn('Seal', c.seal),
-              if (c.isLoaded) _yn('Any Alarm', c.alartm),
+              if (c.asksTrailerAlarm) _yn('Any Alarm (Trailer)', c.alartm),
               if (c.isEmptyTrailer) _yn('Load Locks', c.loadLocks),
             ]),
-            if (c.damage.value == 'yes') ...[
+            if (c.isEmptyTrailer && c.damage.value == 'yes') ...[
               const SizedBox(height: 20),
               LabeledTextField(
                 label: 'Damage Description',
@@ -1015,6 +1043,14 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
                 hint: 'Describe the damage...',
               ),
             ],
+            // Extras for the answers above (photos, counts, details); each shows only when it applies.
+            TrailerAddonField(controller: c, part: TrailerAddonPart.trailerLogBook, accentColor: _accentColor, tablet: true, extrasOnly: true),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.paperwork, accentColor: _accentColor, tablet: true, extrasOnly: true),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.damagePhotos, accentColor: _accentColor, tablet: true),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.bol, accentColor: _accentColor, tablet: true, extrasOnly: true),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.sealPhotos, accentColor: _accentColor, tablet: true),
+            if (c.isSealedLoaded) TrailerAddonField(controller: c, part: TrailerAddonPart.loadLocks, accentColor: _accentColor, tablet: true) else TrailerAddonField(controller: c, part: TrailerAddonPart.loadLocks, accentColor: _accentColor, tablet: true, extrasOnly: true),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.alarm, accentColor: _accentColor, tablet: true),
           ],
         ],
       ),
@@ -1100,39 +1136,22 @@ class _VehicleEntryFormViewState extends State<VehicleEntryFormView> {
             ),
           ]),
           const SizedBox(height: 20),
+          _yn('Did Security Guard Inspect', c.securityGuardInspect),
+          const SizedBox(height: 20),
           SecurityFieldRow([
-            YesNoToggle(
-                label: 'Log Book OK?',
-                value: c.logBookOk.value,
-                onChanged: (v) => c.logBookOk.value = v),
             YesNoToggle(
                 label: 'Fuel Card',
                 value: c.fuelCard.value,
                 onChanged: (v) => c.fuelCard.value = v),
+            if (c.fuelCard.value == 'no')
+              LabeledTextField(
+                label: 'Fuel Card Remark',
+                controller: c.fuelCardRemarkController,
+                hint: 'What happened to the fuel card?',
+              )
+            else
+              const SizedBox(),
           ]),
-          if (c.logBookOk.value == 'no' || c.fuelCard.value == 'no') ...[
-            const SizedBox(height: 20),
-            SecurityFieldRow([
-              if (c.logBookOk.value == 'no')
-                LabeledDropdown<String>(
-                  label: 'Log Book Remark',
-                  value: c.logBookRemark.value,
-                  options: const ['Not provided by driver', 'Lost'],
-                  labelBuilder: (v) => v,
-                  onChanged: (v) => c.logBookRemark.value = v,
-                )
-              else
-                const SizedBox(),
-              if (c.fuelCard.value == 'no')
-                LabeledTextField(
-                  label: 'Fuel Card Remark',
-                  controller: c.fuelCardRemarkController,
-                  hint: 'What happened to the fuel card?',
-                )
-              else
-                const SizedBox(),
-            ]),
-          ],
           const SizedBox(height: 20),
           LabeledTextField(
             label: 'Description',

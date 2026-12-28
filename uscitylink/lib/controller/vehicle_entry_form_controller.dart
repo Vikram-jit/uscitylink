@@ -21,14 +21,27 @@ enum VehicleEntryStatus { entry, depart }
 enum EntryPhotoState { waiting, uploading, done, failed }
 
 /// One gate photo: uploads on its own, one after another, with progress 0.0–1.0.
+/// [category] says which question it answers (seal, temp, alarm, paperwork, damage);
+/// null = a general gate photo.
 class EntryPhoto {
   final File file;
+  final String? category;
   final progress = 0.0.obs;
   final state = EntryPhotoState.waiting.obs;
   String? error;
   Map<String, dynamic>? uploaded;
 
-  EntryPhoto(this.file);
+  EntryPhoto(this.file, {this.category});
+}
+
+/// Photo questions (same categories the web saves on daily_vehicle_entry_images).
+class EntryPhotoCategory {
+  static const seal = 'seal';
+  static const temp = 'temp';
+  static const alarm = 'alarm';
+  static const paperwork = 'paperwork';
+  static const damage = 'damage';
+  static const truckAlarm = 'truck_alarm';
 }
 
 extension VehicleEntryStatusX on VehicleEntryStatus {
@@ -52,8 +65,19 @@ const List<String> kSecurityGuardOptions = [
 ];
 
 class VehicleEntryFormController extends GetxController {
+  /// Delivery Schedule is filled on the web security dashboard only — hidden in the app.
+  static const bool showDeliverySchedule = false;
+
   final VehicleEntryStatus status;
-  VehicleEntryFormController(this.status);
+  late final List<Worker> _ruleWorkers;
+  VehicleEntryFormController(this.status) {
+    // SEALED appears only for a loaded trailer with Trailer Seal YES, and is then picked
+    // for the guard; it goes away again if that stops being true.
+    _ruleWorkers = [
+      ever<String?>(seal, (_) => _syncSealedLoadLocks()),
+      ever<String?>(emptyLoaded, (_) => _syncSealedLoadLocks()),
+    ];
+  }
 
   final _entryService = SecurityEntryService();
   final _imageService = SecurityEntryImageService();
@@ -65,11 +89,42 @@ class VehicleEntryFormController extends GetxController {
   bool get photosUploading => photos.any((p) =>
       p.state.value == EntryPhotoState.waiting || p.state.value == EntryPhotoState.uploading);
 
-  void addPhotos(List<File> files) {
+  void addPhotos(List<File> files, {String? category}) {
     if (files.isEmpty) return;
-    photos.addAll(files.map(EntryPhoto.new));
+    photos.addAll(files.map((f) => EntryPhoto(f, category: category)));
     _runUploadQueue();
   }
+
+  List<EntryPhoto> photosFor(String? category) =>
+      photos.where((p) => p.category == category).toList();
+
+  /// A photo for a question that no longer applies (e.g. seal changed to NO) is not sent.
+  bool _photoApplies(EntryPhoto p) {
+    switch (p.category) {
+      case null:
+        return true;
+      case EntryPhotoCategory.seal:
+        return needsSealPhoto;
+      case EntryPhotoCategory.temp:
+        return needsTempPhoto;
+      case EntryPhotoCategory.alarm:
+        return needsAlarmDetails;
+      case EntryPhotoCategory.paperwork:
+        return needsPaperworkPhoto;
+      case EntryPhotoCategory.damage:
+        return needsDamagePhoto;
+      case EntryPhotoCategory.truckAlarm:
+        return needsTruckAlarmDetails;
+      default:
+        return false;
+    }
+  }
+
+  List<EntryPhoto> get _photosToSend => photos.where(_photoApplies).toList();
+
+  /// The uploaded-photo map sent to the server, tagged with its question.
+  static Map<String, dynamic> _withCategory(EntryPhoto p) =>
+      {...p.uploaded!, if (p.category != null) 'category': p.category};
 
   void removePhoto(EntryPhoto photo) {
     // A photo that is mid-upload finishes in the background; it just won't be linked.
@@ -112,6 +167,68 @@ class VehicleEntryFormController extends GetxController {
     }
   }
 
+  // ---- Trailer license plate check ----
+  // Trailer has a plate photo on file: the guard answers "same?" — NO needs a new photo.
+  // No photo on file: the guard may add one (optional). A new photo becomes the trailer's
+  // current one on the server; the old one stays in its history.
+  final plateMatch = Rxn<String>(); // 'yes' | 'no'
+  final platePhoto = Rxn<EntryPhoto>();
+
+  bool get trailerHasPlatePhoto => selectedTrailer.value?.hasPlatePhoto ?? false;
+  bool get platePhotoRequired => trailerHasPlatePhoto && plateMatch.value == 'no';
+  bool get showPlatePhotoPicker =>
+      hasTrailer && (!trailerHasPlatePhoto || plateMatch.value == 'no');
+  bool get platePhotoUploading {
+    final s = platePhoto.value?.state.value;
+    return s == EntryPhotoState.waiting || s == EntryPhotoState.uploading;
+  }
+
+  void setPlateMatch(String? v) {
+    plateMatch.value = v;
+    if (v == 'yes') platePhoto.value = null;
+  }
+
+  void setPlatePhoto(File file) {
+    final photo = EntryPhoto(file);
+    platePhoto.value = photo;
+    _uploadPlatePhoto(photo);
+  }
+
+  void removePlatePhoto() => platePhoto.value = null;
+
+  void retryPlatePhoto() {
+    final photo = platePhoto.value;
+    if (photo != null) _uploadPlatePhoto(photo);
+  }
+
+  void _resetPlateCheck() {
+    plateMatch.value = null;
+    platePhoto.value = null;
+  }
+
+  Future<void> _uploadPlatePhoto(EntryPhoto photo) async {
+    photo.state.value = EntryPhotoState.uploading;
+    photo.progress.value = 0;
+    photo.error = null;
+    platePhoto.refresh();
+    try {
+      photo.uploaded = await _imageService.upload(
+        photo.file,
+        onProgress: (v) => photo.progress.value = v,
+      );
+      photo.progress.value = 1;
+      photo.state.value = EntryPhotoState.done;
+    } catch (e) {
+      photo.error = e.toString().replaceFirst('Exception: ', '');
+      photo.state.value = EntryPhotoState.failed;
+    }
+    platePhoto.refresh();
+  }
+
+  /// The plate photo when it should go with this entry (not when the guard said "same").
+  EntryPhoto? get _platePhotoToSend =>
+      (hasTrailer && plateMatch.value != 'yes') ? platePhoto.value : null;
+
   var loadingFormData = false.obs;
   var submitting = false.obs;
 
@@ -136,6 +253,13 @@ class VehicleEntryFormController extends GetxController {
   var truckMatt = Rxn<String>();
   var logBookStand = Rxn<String>();
   var securityGuardInspect = Rxn<String>();
+  var prePass = Rxn<String>();
+  var truckPaperwork = Rxn<String>();
+  // Truck has its own Log Book (NO → remark) and Any Alarm (YES → details + photo).
+  var truckLogBook = Rxn<String>();
+  var truckLogBookRemark = Rxn<String>();
+  var truckAlarm = Rxn<String>();
+  var truckAlarmDescriptionController = TextEditingController();
 
   var spareTyre = Rxn<String>();
   var damage = Rxn<String>();
@@ -143,7 +267,14 @@ class VehicleEntryFormController extends GetxController {
   var warningTriangles = Rxn<String>();
   var seal = Rxn<String>();
   var alartm = Rxn<String>();
-  var loadLocks = Rxn<String>();
+  var loadLocks = Rxn<String>(); // 'yes' | 'no' | 'sealed' (sealed: loaded + seal YES only)
+
+  // Same add-ons as the web security dashboard.
+  var registration = Rxn<String>(); // Paper Work (empty trailer)
+  var bol = Rxn<String>(); // Do you have BOL? (loaded trailer)
+  var scale = Rxn<String>(); // Scale (loaded trailer)
+  var loadLockCountController = TextEditingController();
+  var alarmDescriptionController = TextEditingController();
 
   var damageDescriptionController = TextEditingController();
   var setTempController = TextEditingController();
@@ -175,6 +306,27 @@ class VehicleEntryFormController extends GetxController {
   bool get isLoaded => emptyLoaded.value == 'loaded';
   bool get isEmptyTrailer => emptyLoaded.value == 'empty';
   bool get isRefer => loadType.value == 'refer';
+
+  /// Loaded + Trailer Seal YES: Load Locks is asked too, with SEALED picked by default.
+  bool get isSealedLoaded => hasTrailer && isLoaded && seal.value == 'yes';
+  bool get asksLoadLocks => hasTrailer && (isEmptyTrailer || isSealedLoaded);
+  bool get needsLoadLockCount => asksLoadLocks && loadLocks.value == 'yes';
+  bool get needsPaperworkPhoto => hasTrailer && isEmptyTrailer && registration.value == 'yes';
+  bool get needsDamagePhoto => hasTrailer && isEmptyTrailer && damage.value == 'yes';
+  bool get needsSealPhoto => isSealedLoaded;
+  bool get needsTempPhoto => hasTrailer && isLoaded && isRefer;
+  /// Trailer Any Alarm is asked as soon as a trailer is picked.
+  bool get asksTrailerAlarm => hasTrailer;
+  bool get needsAlarmDetails => asksTrailerAlarm && alartm.value == 'yes';
+  bool get needsTruckAlarmDetails => selectedTruck.value != null && truckAlarm.value == 'yes';
+
+  void _syncSealedLoadLocks() {
+    if (isSealedLoaded) {
+      if (loadLocks.value == null || loadLocks.value == 'no') loadLocks.value = 'sealed';
+    } else if (loadLocks.value == 'sealed') {
+      loadLocks.value = null;
+    }
+  }
 
   @override
   void onInit() {
@@ -221,6 +373,7 @@ class VehicleEntryFormController extends GetxController {
   }
 
   void selectTrailer(SecurityTrailerModel? trailer) {
+    if (trailer?.id != selectedTrailer.value?.id) _resetPlateCheck();
     selectedTrailer.value = trailer;
     trailerLicensePlateController.text = trailer?.licensePlateNumber ?? '';
     if (trailer == null) {
@@ -363,10 +516,17 @@ class VehicleEntryFormController extends GetxController {
       'Truck Key Attached': truckKeyAttached.value,
       'Truck Matt': truckMatt.value,
       'Log Book Stand': logBookStand.value,
-      'Did Security Guard Inspect': securityGuardInspect.value,
+      'Log Book (Truck)': truckLogBook.value,
+      'Pre Pass': prePass.value,
+      'Paperwork': truckPaperwork.value,
+      'Any Alarm (Truck)': truckAlarm.value,
     };
     for (final entry in truckChecklist.entries) {
       if (entry.value == null) return '${entry.key} is required.';
+    }
+    if (needsTruckAlarmDetails) {
+      if (truckAlarmDescriptionController.text.trim().isEmpty) return 'Please enter the truck alarm details.';
+      if (photosFor(EntryPhotoCategory.truckAlarm).isEmpty) return 'Please add a photo of the truck alarm.';
     }
 
     if (hasTrailer) {
@@ -374,13 +534,22 @@ class VehicleEntryFormController extends GetxController {
       if (trailerLicensePlateController.text.trim().isEmpty) {
         return 'Trailer license plate is required.';
       }
+      if (trailerHasPlatePhoto && plateMatch.value == null) {
+        return 'Is the trailer license plate the same as the photo? Please answer Yes or No.';
+      }
+      if (platePhotoRequired && platePhoto.value == null) {
+        return 'The plate is not the same: please take a new photo of the trailer license plate.';
+      }
       if (emptyLoaded.value == null) return 'Please choose Empty or Loaded.';
 
       final requiredToggles = <String, String?>{
-        'Spare Tyre': spareTyre.value,
+        // Spare tire / Paper Work / Damage are asked for an empty trailer only (like the web).
+        if (isEmptyTrailer) 'Spare Tyre': spareTyre.value,
+        if (isEmptyTrailer) 'Registration': registration.value,
+        'Log Book (Trailer)': logBookOk.value,
         'Fire Ext.': fireExt.value,
         'Warning Triangles': warningTriangles.value,
-        'Damage': damage.value,
+        if (isEmptyTrailer) 'Damage': damage.value,
       };
       for (final entry in requiredToggles.entries) {
         if (entry.value == null) return '${entry.key} is required.';
@@ -388,14 +557,21 @@ class VehicleEntryFormController extends GetxController {
 
       if (isLoaded) {
         if (loadType.value == null) return 'Please select load type.';
+        if (bol.value == null) return 'Please answer "Do you have BOL?".';
+        if (scale.value == null) return 'Please answer Scale.';
         if (seal.value == null) return 'Please answer Seal.';
-        if (alartm.value == null) return 'Please answer Any Alarm.';
-        if (deliveryAddressController.text.trim().isEmpty) {
-          return 'Delivery address is required.';
+        if (needsSealPhoto && photosFor(EntryPhotoCategory.seal).isEmpty) {
+          return 'Please add a photo of the trailer seal.';
         }
-        if (deliverAt.value == null) return 'Deliver At is required.';
-        if (deliverAt.value!.isBefore(DateTime.now())) {
-          return 'Deliver At time cannot be in the past.';
+
+        if (showDeliverySchedule) {
+          if (deliveryAddressController.text.trim().isEmpty) {
+            return 'Delivery address is required.';
+          }
+          if (deliverAt.value == null) return 'Deliver At is required.';
+          if (deliverAt.value!.isBefore(DateTime.now())) {
+            return 'Deliver At time cannot be in the past.';
+          }
         }
         if (isRefer) {
           if (setTempController.text.trim().isEmpty) {
@@ -404,21 +580,58 @@ class VehicleEntryFormController extends GetxController {
           if (runningTempController.text.trim().isEmpty) {
             return 'Running Temp is required.';
           }
+          if (photosFor(EntryPhotoCategory.temp).isEmpty) {
+            return 'Please add a photo of the set / running temp.';
+          }
+        }
+      }
+
+      if (asksTrailerAlarm) {
+        if (alartm.value == null) return 'Please answer Any Alarm for the trailer.';
+        if (needsAlarmDetails) {
+          if (alarmDescriptionController.text.trim().isEmpty) return 'Please enter the alarm details.';
+          if (photosFor(EntryPhotoCategory.alarm).isEmpty) return 'Please add a photo of the alarm.';
         }
       }
 
       if (isEmptyTrailer) {
+        if (needsPaperworkPhoto && photosFor(EntryPhotoCategory.paperwork).isEmpty) {
+          return 'Please add a photo of the trailer side where the registration is attached.';
+        }
+        if (needsDamagePhoto && photosFor(EntryPhotoCategory.damage).isEmpty) {
+          return 'Please add a photo of the damage.';
+        }
+      }
+
+      if (asksLoadLocks) {
         if (loadLocks.value == null) return 'Please answer Load Locks.';
+        if (needsLoadLockCount) {
+          final n = int.tryParse(loadLockCountController.text.trim());
+          if (n == null || n < 1 || n > 50) return 'Enter how many load locks (1–50).';
+        }
       }
     }
+    // Asked at the bottom, next to the Security name (sign-off).
+    if (securityGuardInspect.value == null) return 'Did Security Guard Inspect is required.';
     return null;
   }
 
   /// Everything the guard filled in, shaped for POST /security/entries.
-  VehicleEntryPayload buildPayload({List<Map<String, dynamic>> images = const [], String? clientRef}) {
+  VehicleEntryPayload buildPayload({
+    List<Map<String, dynamic>> images = const [],
+    String? clientRef,
+    Map<String, dynamic>? trailerPlatePhoto,
+  }) {
     return VehicleEntryPayload(
       images: images,
       clientRef: clientRef,
+      trailerPlateMatch: (hasTrailer && trailerHasPlatePhoto) ? plateMatch.value : null,
+      trailerPlatePhoto: trailerPlatePhoto,
+      formVersion: 2,
+      registration: (hasTrailer && isEmptyTrailer) ? registration.value : null,
+      bol: (hasTrailer && isLoaded) ? bol.value : null,
+      loadLockCount: needsLoadLockCount ? int.tryParse(loadLockCountController.text.trim()) : null,
+      alarmDescription: needsAlarmDetails ? alarmDescriptionController.text.trim() : null,
       status: status.apiValue,
       truckId: selectedTruck.value?.id,
       truckFuel: truckFuel.value,
@@ -434,35 +647,43 @@ class VehicleEntryFormController extends GetxController {
       truckMatt: truckMatt.value,
       logBookStand: logBookStand.value,
       securityGuardInspect: securityGuardInspect.value,
-      spareTyre: hasTrailer ? spareTyre.value : null,
-      damage: hasTrailer ? damage.value : null,
+      prePass: prePass.value,
+      truckPaperwork: truckPaperwork.value,
+      truckLogBook: truckLogBook.value,
+      truckLogBookRemark: truckLogBook.value == 'no' ? truckLogBookRemark.value : null,
+      truckAlarm: truckAlarm.value,
+      truckAlarmDescription: needsTruckAlarmDetails ? truckAlarmDescriptionController.text.trim() : null,
+      scale: (hasTrailer && isLoaded) ? scale.value : null,
+      anualInspection: hasTrailer ? logBookOk.value : null,
+      spareTyre: (hasTrailer && isEmptyTrailer) ? spareTyre.value : null,
+      damage: (hasTrailer && isEmptyTrailer) ? damage.value : null,
       damageDescription:
-          damage.value == 'yes' ? damageDescriptionController.text.trim() : null,
+          needsDamagePhoto ? damageDescriptionController.text.trim() : null,
       fireExt: hasTrailer ? fireExt.value : null,
       warningTriangles: hasTrailer ? warningTriangles.value : null,
       seal: isLoaded ? seal.value : null,
-      alartm: isLoaded ? alartm.value : null,
-      loadLocks: isEmptyTrailer ? loadLocks.value : null,
+      alartm: asksTrailerAlarm ? alartm.value : null,
+      loadLocks: asksLoadLocks ? loadLocks.value : null,
       setTemp: isRefer ? setTempController.text.trim() : null,
       runningTemp: isRefer ? runningTempController.text.trim() : null,
       driverIds: selectedDriverIds,
       description: descriptionController.text.trim(),
-      logBookRemark: logBookOk.value == 'no' ? logBookRemark.value : null,
+      logBookRemark: (hasTrailer && logBookOk.value == 'no') ? logBookRemark.value : null,
       fuelCard: fuelCard.value,
       fuelCardRemark:
           fuelCard.value == 'no' ? fuelCardRemarkController.text.trim() : null,
       deliveryAddress:
-          isLoaded ? deliveryAddressController.text.trim() : null,
-      deliveryCity: isLoaded ? deliveryCity.value : null,
-      deliveryState: isLoaded ? deliveryState.value : null,
-      deliveryZipcode: isLoaded ? deliveryZipcode.value : null,
-      deliveryCountry: isLoaded ? deliveryCountry.value : null,
-      deliveryLat: isLoaded ? deliveryLat.value : null,
-      deliveryLng: isLoaded ? deliveryLng.value : null,
-      deliveryDistanceMiles: isLoaded ? deliveryDistanceMiles.value : null,
-      deliveryDurationMinutes: isLoaded ? deliveryDurationMinutes.value : null,
-      deliverAt: isLoaded ? deliverAt.value?.toIso8601String() : null,
-      departureAt: isLoaded ? departureAt.value?.toIso8601String() : null,
+          (isLoaded && showDeliverySchedule) ? deliveryAddressController.text.trim() : null,
+      deliveryCity: (isLoaded && showDeliverySchedule) ? deliveryCity.value : null,
+      deliveryState: (isLoaded && showDeliverySchedule) ? deliveryState.value : null,
+      deliveryZipcode: (isLoaded && showDeliverySchedule) ? deliveryZipcode.value : null,
+      deliveryCountry: (isLoaded && showDeliverySchedule) ? deliveryCountry.value : null,
+      deliveryLat: (isLoaded && showDeliverySchedule) ? deliveryLat.value : null,
+      deliveryLng: (isLoaded && showDeliverySchedule) ? deliveryLng.value : null,
+      deliveryDistanceMiles: (isLoaded && showDeliverySchedule) ? deliveryDistanceMiles.value : null,
+      deliveryDurationMinutes: (isLoaded && showDeliverySchedule) ? deliveryDurationMinutes.value : null,
+      deliverAt: (isLoaded && showDeliverySchedule) ? deliverAt.value?.toIso8601String() : null,
+      departureAt: (isLoaded && showDeliverySchedule) ? departureAt.value?.toIso8601String() : null,
     );
   }
 
@@ -502,22 +723,26 @@ class VehicleEntryFormController extends GetxController {
     if (error != null) return (SendOutcome.failed, error);
     submitting.value = true;
     try {
-      final uploaded = photos
+      final send = _photosToSend;
+      final uploaded = send
           .where((p) => p.state.value == EntryPhotoState.done && p.uploaded != null)
-          .map((p) => p.uploaded!)
+          .map(_withCategory)
           .toList();
-      final local = photos
-          .where((p) => p.state.value != EntryPhotoState.done || p.uploaded == null)
-          .map((p) => p.file)
-          .toList();
+      final pending = send.where((p) => p.state.value != EntryPhotoState.done || p.uploaded == null);
+      final local = pending.map((p) => p.file).toList();
+      final localCategories = pending.map((p) => p.category).toList();
+      final plate = _platePhotoToSend;
+      final plateDone = plate != null && plate.state.value == EntryPhotoState.done && plate.uploaded != null;
       final ref = const Uuid().v4();
       return await PendingEntryQueue.to.submit(
         ref: ref,
         status: status.apiValue,
         label: '${status.label} · $summaryLabel',
-        payload: buildPayload(clientRef: ref).toJson(),
+        payload: buildPayload(clientRef: ref, trailerPlatePhoto: plateDone ? plate.uploaded : null).toJson(),
         uploadedPhotos: uploaded,
         localPhotos: local,
+        localPhotoCategories: localCategories,
+        localPlatePhoto: (plate != null && !plateDone) ? plate.file : null,
       );
     } finally {
       submitting.value = false;
@@ -637,20 +862,32 @@ class VehicleEntryFormController extends GetxController {
       return false;
     }
 
-    if (photosUploading) {
+    final send = _photosToSend;
+    if (send.any((p) =>
+        p.state.value == EntryPhotoState.waiting || p.state.value == EntryPhotoState.uploading)) {
       Utils.snackBar('Photos uploading', 'Please wait until all photos finish uploading.');
       return false;
     }
-    if (photos.any((p) => p.state.value == EntryPhotoState.failed)) {
+    if (send.any((p) => p.state.value == EntryPhotoState.failed)) {
       Utils.snackBar('Photo upload failed', 'Retry or remove the photos marked as failed.');
+      return false;
+    }
+    final plate = _platePhotoToSend;
+    if (plate != null && platePhotoUploading) {
+      Utils.snackBar('Photo uploading', 'Please wait until the license plate photo finishes uploading.');
+      return false;
+    }
+    if (plate != null && plate.state.value == EntryPhotoState.failed) {
+      Utils.snackBar('Photo upload failed', 'Retry or remove the license plate photo.');
       return false;
     }
 
     submitting.value = true;
     final payload = buildPayload(
-      images: photos
+      trailerPlatePhoto: plate?.uploaded,
+      images: send
           .where((p) => p.state.value == EntryPhotoState.done && p.uploaded != null)
-          .map((p) => p.uploaded!)
+          .map(_withCategory)
           .toList(),
     );
 
@@ -676,6 +913,12 @@ class VehicleEntryFormController extends GetxController {
     descriptionController.dispose();
     deliveryAddressController.dispose();
     fuelCardRemarkController.dispose();
+    loadLockCountController.dispose();
+    alarmDescriptionController.dispose();
+    truckAlarmDescriptionController.dispose();
+    for (final w in _ruleWorkers) {
+      w.dispose();
+    }
     super.onClose();
   }
 }

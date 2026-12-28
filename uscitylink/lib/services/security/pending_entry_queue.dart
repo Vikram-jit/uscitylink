@@ -22,6 +22,9 @@ class PendingEntry {
   final String label; // e.g. "Truck 4127 · T533"
   final Map<String, dynamic> payload; // VehicleEntryPayload.toJson() without images
   final List<PendingPhoto> photos;
+
+  /// New trailer license plate photo waiting to upload (sent as trailerPlatePhoto).
+  final PendingPhoto? platePhoto;
   final DateTime createdAt;
   PendingState state;
   String? error;
@@ -32,6 +35,7 @@ class PendingEntry {
     required this.label,
     required this.payload,
     required this.photos,
+    this.platePhoto,
     required this.createdAt,
     this.state = PendingState.waiting,
     this.error,
@@ -43,6 +47,7 @@ class PendingEntry {
         'label': label,
         'payload': payload,
         'photos': photos.map((p) => p.toJson()).toList(),
+        'platePhoto': platePhoto?.toJson(),
         'createdAt': createdAt.toIso8601String(),
         'state': state == PendingState.failed ? 'failed' : 'waiting',
         'error': error,
@@ -56,6 +61,9 @@ class PendingEntry {
         photos: (j['photos'] as List? ?? [])
             .map((p) => PendingPhoto.fromJson(Map<String, dynamic>.from(p)))
             .toList(),
+        platePhoto: j['platePhoto'] == null
+            ? null
+            : PendingPhoto.fromJson(Map<String, dynamic>.from(j['platePhoto'])),
         createdAt: DateTime.tryParse(j['createdAt'] ?? '') ?? DateTime.now(),
         state: j['state'] == 'failed' ? PendingState.failed : PendingState.waiting,
         error: j['error'],
@@ -64,13 +72,17 @@ class PendingEntry {
 
 class PendingPhoto {
   final String path; // copy in the app documents folder (null after upload is fine)
-  Map<String, dynamic>? uploaded; // {key, fileName, mimeType, size}
+  final String? category; // seal / temp / alarm / paperwork / damage, null = general
+  Map<String, dynamic>? uploaded; // {key, fileName, mimeType, size, category?}
 
-  PendingPhoto({required this.path, this.uploaded});
+  PendingPhoto({required this.path, this.uploaded, this.category});
 
-  Map<String, dynamic> toJson() => {'path': path, 'uploaded': uploaded};
-  factory PendingPhoto.fromJson(Map<String, dynamic> j) =>
-      PendingPhoto(path: j['path'], uploaded: j['uploaded'] == null ? null : Map<String, dynamic>.from(j['uploaded']));
+  Map<String, dynamic> toJson() => {'path': path, 'uploaded': uploaded, 'category': category};
+  factory PendingPhoto.fromJson(Map<String, dynamic> j) => PendingPhoto(
+        path: j['path'],
+        category: j['category'],
+        uploaded: j['uploaded'] == null ? null : Map<String, dynamic>.from(j['uploaded']),
+      );
 }
 
 /// Keeps vehicle entries on the phone and sends them (photos first, one by one, then the
@@ -146,6 +158,8 @@ class PendingEntryQueue extends GetxService {
     required Map<String, dynamic> payload,
     required List<Map<String, dynamic>> uploadedPhotos,
     required List<File> localPhotos,
+    List<String?> localPhotoCategories = const [],
+    File? localPlatePhoto,
   }) async {
     await _loaded.future;
     final dir = await _dirFor(ref);
@@ -154,10 +168,19 @@ class PendingEntryQueue extends GetxService {
     ];
     for (var i = 0; i < localPhotos.length; i++) {
       final copy = await localPhotos[i].copy('${dir.path}/photo_$i${_ext(localPhotos[i].path)}');
-      photos.add(PendingPhoto(path: copy.path));
+      photos.add(PendingPhoto(
+        path: copy.path,
+        category: i < localPhotoCategories.length ? localPhotoCategories[i] : null,
+      ));
+    }
+    PendingPhoto? platePhoto;
+    if (localPlatePhoto != null) {
+      final copy = await localPlatePhoto.copy('${dir.path}/plate${_ext(localPlatePhoto.path)}');
+      platePhoto = PendingPhoto(path: copy.path);
     }
     final item = PendingEntry(
       ref: ref,
+      platePhoto: platePhoto,
       status: status,
       label: label,
       payload: Map<String, dynamic>.from(payload)..remove('images'),
@@ -222,13 +245,15 @@ class PendingEntryQueue extends GetxService {
 
   Future<SendOutcome> _send(PendingEntry item) async {
     // 1. Photos, one by one. A photo that keeps failing on the server is dropped so the
-    //    entry itself is never blocked by it.
-    for (final photo in item.photos) {
+    //    entry itself is never blocked by it (a required plate photo then fails the entry
+    //    with the server's message, so the guard sees it).
+    for (final photo in [if (item.platePhoto != null) item.platePhoto!, ...item.photos]) {
       if (photo.uploaded != null) continue;
       final file = File(photo.path);
       if (!file.existsSync()) continue;
       try {
-        photo.uploaded = await _imageService.upload(file, onProgress: (_) {});
+        final up = await _imageService.upload(file, onProgress: (_) {});
+        photo.uploaded = {...up, if (photo.category != null) 'category': photo.category};
         await _save();
       } on SocketException {
         return SendOutcome.queued;
@@ -247,6 +272,7 @@ class PendingEntryQueue extends GetxService {
     // 2. The entry.
     final body = Map<String, dynamic>.from(item.payload)
       ..['clientRef'] = item.ref
+      ..['trailerPlatePhoto'] = item.platePhoto?.uploaded ?? item.payload['trailerPlatePhoto']
       ..['images'] = item.photos.where((p) => p.uploaded != null).map((p) => p.uploaded).toList();
     try {
       final headers = {'Content-Type': 'application/json'};

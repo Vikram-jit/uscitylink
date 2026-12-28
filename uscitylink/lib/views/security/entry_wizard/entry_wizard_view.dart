@@ -1,11 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:uscitylink/controller/vehicle_entry_form_controller.dart';
 import 'package:uscitylink/model/security/security_trailer_model.dart';
@@ -18,6 +16,8 @@ import 'package:uscitylink/views/security/widgets/address_autocomplete_field.dar
 import 'package:uscitylink/views/security/widgets/big_choice.dart';
 import 'package:uscitylink/views/security/widgets/driver_multi_select_field.dart';
 import 'package:uscitylink/views/security/widgets/entry_photos_field.dart';
+import 'package:uscitylink/views/security/widgets/trailer_addon_field.dart';
+import 'package:uscitylink/views/security/widgets/trailer_plate_check_field.dart';
 import 'package:uscitylink/views/security/widgets/labeled_date_time_field.dart';
 import 'package:uscitylink/views/security/widgets/security_responsive.dart';
 import 'package:uscitylink/views/security/widgets/voice_answer_button.dart';
@@ -102,7 +102,10 @@ class _EntryWizardViewState extends State<EntryWizardView> {
       case WizardStep.trailer:
         return [_Part.trailer, if (_hasTrailer == true) ...[_Part.load, _Part.trailerChecks]];
       case WizardStep.driver:
-        return [if (_hasTrailer == true && c.isLoaded) _Part.delivery, _Part.driver];
+        return [
+          if (VehicleEntryFormController.showDeliverySchedule && _hasTrailer == true && c.isLoaded) _Part.delivery,
+          _Part.driver,
+        ];
       case WizardStep.review:
         return const [];
     }
@@ -119,23 +122,55 @@ class _EntryWizardViewState extends State<EntryWizardView> {
       case _Part.truck:
         return c.selectedTruck.value != null && filled(c.truckLicensePlateController) && c.truckFuel.value != null;
       case _Part.truckChecks:
-        return all([c.truckKeyAttached.value, c.truckMatt.value, c.logBookStand.value, c.securityGuardInspect.value]);
+        if (!all([c.truckKeyAttached.value, c.truckMatt.value, c.logBookStand.value, c.truckLogBook.value,
+            c.prePass.value, c.truckPaperwork.value, c.truckAlarm.value])) {
+          return false;
+        }
+        return !c.needsTruckAlarmDetails ||
+            (filled(c.truckAlarmDescriptionController) &&
+                c.photosFor(EntryPhotoCategory.truckAlarm).isNotEmpty);
       case _Part.trailer:
         if (_hasTrailer == null) return false;
         if (_hasTrailer == false) return true;
+        if (c.trailerHasPlatePhoto && c.plateMatch.value == null) return false;
+        if (c.platePhotoRequired && c.platePhoto.value == null) return false;
         return c.selectedTrailer.value != null && c.trailerFuel.value != null && filled(c.trailerLicensePlateController);
       case _Part.load:
         if (c.emptyLoaded.value == null) return false;
-        if (c.isEmptyTrailer) return c.loadLocks.value != null;
-        if (c.loadType.value == null || c.seal.value == null || c.alartm.value == null) return false;
-        return !c.isRefer || (filled(c.setTempController) && filled(c.runningTempController));
+        if (c.asksTrailerAlarm) {
+          if (c.alartm.value == null) return false;
+          if (c.needsAlarmDetails &&
+              (!filled(c.alarmDescriptionController) || c.photosFor(EntryPhotoCategory.alarm).isEmpty)) {
+            return false;
+          }
+        }
+        if (c.asksLoadLocks) {
+          if (c.loadLocks.value == null) return false;
+          if (c.needsLoadLockCount) {
+            final n = int.tryParse(c.loadLockCountController.text.trim());
+            if (n == null || n < 1 || n > 50) return false;
+          }
+        }
+        if (c.isEmptyTrailer) return true;
+        if (c.loadType.value == null || c.bol.value == null || c.scale.value == null || c.seal.value == null) {
+          return false;
+        }
+        if (c.needsSealPhoto && c.photosFor(EntryPhotoCategory.seal).isEmpty) return false;
+        return !c.isRefer ||
+            (filled(c.setTempController) &&
+                filled(c.runningTempController) &&
+                c.photosFor(EntryPhotoCategory.temp).isNotEmpty);
       case _Part.trailerChecks:
-        return all([c.spareTyre.value, c.fireExt.value, c.warningTriangles.value, c.damage.value]);
+        if (!all([c.fireExt.value, c.warningTriangles.value, c.logBookOk.value])) return false;
+        if (!c.isEmptyTrailer) return true;
+        if (!all([c.spareTyre.value, c.registration.value, c.damage.value])) return false;
+        if (c.needsPaperworkPhoto && c.photosFor(EntryPhotoCategory.paperwork).isEmpty) return false;
+        return !c.needsDamagePhoto || c.photosFor(EntryPhotoCategory.damage).isNotEmpty;
       case _Part.delivery:
         final at = c.deliverAt.value;
         return filled(c.deliveryAddressController) && at != null && at.isAfter(DateTime.now());
       case _Part.driver:
-        return c.logBookOk.value != null && c.fuelCard.value != null;
+        return c.fuelCard.value != null && c.securityGuardInspect.value != null;
     }
   }
 
@@ -515,7 +550,8 @@ class _EntryWizardViewState extends State<EntryWizardView> {
           right: [if (_hasTrailer == true) _section(_Part.trailerChecks)],
         );
       case WizardStep.driver:
-        final delivery = _hasTrailer == true && c.isLoaded;
+        final delivery =
+            VehicleEntryFormController.showDeliverySchedule && _hasTrailer == true && c.isLoaded;
         return SecurityColumns(
           minWidth: 860,
           left: [if (delivery) _section(_Part.delivery) else _section(_Part.driver)],
@@ -596,6 +632,24 @@ class _EntryWizardViewState extends State<EntryWizardView> {
         onChanged: (v) => _set(() => rx.value = v),
       );
 
+  Widget _remarkGrid(Rxn<String> rx) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _sub(st('logbook_remark')),
+          BigChoiceGrid<String>(
+            options: [
+              BigOption('Not provided by driver', st('remark_not_provided')),
+              BigOption('Lost', st('remark_lost')),
+            ],
+            value: rx.value,
+            color: _color,
+            height: 64,
+            onChanged: (v) => _set(() => rx.value = v),
+          ),
+          const SizedBox(height: 14),
+        ],
+      );
+
   Widget _plateBox(TextEditingController ctl) => Padding(
         padding: const EdgeInsets.only(top: 14),
         child: Column(
@@ -672,7 +726,12 @@ class _EntryWizardViewState extends State<EntryWizardView> {
           _yn('c_key', Icons.key_rounded, c.truckKeyAttached),
           _yn('c_mat', Icons.crop_landscape_rounded, c.truckMatt),
           _yn('c_logstand', Icons.menu_book_rounded, c.logBookStand),
-          _yn('c_inspect', Icons.search_rounded, c.securityGuardInspect),
+          _yn('c_truck_logbook', Icons.menu_book_rounded, c.truckLogBook),
+          if (c.truckLogBook.value == 'no') _remarkGrid(c.truckLogBookRemark),
+          _yn('c_prepass', Icons.verified_user_rounded, c.prePass),
+          _yn('c_truck_paperwork', Icons.description_rounded, c.truckPaperwork),
+          _yn('c_truck_alarm', Icons.notifications_active_rounded, c.truckAlarm),
+          TrailerAddonField(controller: c, part: TrailerAddonPart.truckAlarm, accentColor: _color, tablet: true, extrasOnly: true),
         ];
 
       case _Part.trailer:
@@ -707,7 +766,11 @@ class _EntryWizardViewState extends State<EntryWizardView> {
               idOf: (t) => t.id,
               onSelected: (t) => _set(() => c.selectTrailer(t)),
             ),
-            if (c.selectedTrailer.value != null) _plateBox(c.trailerLicensePlateController),
+            if (c.selectedTrailer.value != null) ...[
+              _plateBox(c.trailerLicensePlateController),
+              TrailerPlateCheckField(controller: c, accentColor: _color, tablet: true),
+              const SizedBox(height: 12),
+            ],
             const SizedBox(height: 6),
             _sub(st('trailer_fuel')),
             FuelGaugePicker(
@@ -743,6 +806,10 @@ class _EntryWizardViewState extends State<EntryWizardView> {
               height: 68,
               onChanged: (v) => _set(() => c.loadType.value = v),
             ),
+            const SizedBox(height: 8),
+            _yn('c_bol', Icons.description_rounded, c.bol),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.bol, accentColor: _color, tablet: true, extrasOnly: true),
+            _yn('c_scale', Icons.scale_rounded, c.scale),
             if (c.isRefer) ...[
               const SizedBox(height: 14),
               Row(children: [
@@ -766,40 +833,56 @@ class _EntryWizardViewState extends State<EntryWizardView> {
                   ),
                 ),
               ]),
+              TrailerAddonField(controller: c, part: TrailerAddonPart.tempPhotos, accentColor: _color, tablet: true, extrasOnly: true),
             ],
             const SizedBox(height: 8),
             _yn('c_seal', Icons.lock_rounded, c.seal),
-            _yn('c_alarm', Icons.notifications_active_rounded, c.alartm),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.sealPhotos, accentColor: _color, tablet: true, extrasOnly: true),
+            if (c.isSealedLoaded) ...[
+              const SizedBox(height: 10),
+              _sub(st('c_loadlocks')),
+              BigChoiceGrid<String>(
+                options: [
+                  BigOption('yes', st('yes'), icon: Icons.check_rounded, color: const Color(0xFF16A34A)),
+                  BigOption('no', st('no'), icon: Icons.close_rounded, color: const Color(0xFFDC2626)),
+                  BigOption('sealed', st('sealed'), icon: Icons.verified_rounded, color: const Color(0xFF2563EB)),
+                ],
+                value: c.loadLocks.value,
+                color: _color,
+                height: 64,
+                onChanged: (v) => _set(() => c.loadLocks.value = v),
+              ),
+              TrailerAddonField(controller: c, part: TrailerAddonPart.loadLocks, accentColor: _color, tablet: true, extrasOnly: true),
+            ],
           ],
           if (c.isEmptyTrailer) ...[
             const SizedBox(height: 14),
             _yn('c_loadlocks', Icons.lock_outline_rounded, c.loadLocks),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.loadLocks, accentColor: _color, tablet: true, extrasOnly: true),
+          ],
+          // Trailer Any Alarm: asked for every trailer.
+          if (c.asksTrailerAlarm) ...[
+            _yn('c_alarm', Icons.notifications_active_rounded, c.alartm),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.alarm, accentColor: _color, tablet: true, extrasOnly: true),
           ],
         ];
 
       case _Part.trailerChecks:
         return [
-          _yn('c_spare', Icons.tire_repair_rounded, c.spareTyre),
+          if (c.isEmptyTrailer) ...[
+            _yn('c_spare', Icons.tire_repair_rounded, c.spareTyre),
+            _yn('c_paperwork', Icons.description_outlined, c.registration),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.paperwork, accentColor: _color, tablet: true, extrasOnly: true),
+          ],
           _yn('c_fire', Icons.fire_extinguisher_rounded, c.fireExt),
           _yn('c_triangles', Icons.warning_amber_rounded, c.warningTriangles),
-          _yn('c_damage', Icons.car_crash_rounded, c.damage),
-          if (c.damage.value == 'yes') ...[
-            BigTextBox(label: st('damage_describe'), controller: c.damageDescriptionController, maxLines: 3),
-            SizedBox(
-              height: 64,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  side: BorderSide(color: _color, width: 2),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-                onPressed: _takeDamagePhoto,
-                icon: Icon(Icons.photo_camera_rounded, color: _color, size: 30),
-                label: Obx(() => Text(
-                      c.photos.isEmpty ? st('damage_photo') : '${st('damage_photo')} (${c.photos.length})',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: _color),
-                    )),
-              ),
-            ),
+          _yn('c_logbook', Icons.menu_book_rounded, c.logBookOk),
+          if (c.logBookOk.value == 'no') _remarkGrid(c.logBookRemark),
+          if (c.isEmptyTrailer) ...[
+            _yn('c_damage', Icons.car_crash_rounded, c.damage),
+            if (c.damage.value == 'yes')
+              BigTextBox(label: st('damage_describe'), controller: c.damageDescriptionController, maxLines: 3),
+            TrailerAddonField(controller: c, part: TrailerAddonPart.damagePhotos, accentColor: _color, tablet: true),
           ],
         ];
 
@@ -857,21 +940,8 @@ class _EntryWizardViewState extends State<EntryWizardView> {
                 onChanged: (ids) => c.selectedDriverIds.value = ids,
               ))),
           const SizedBox(height: 14),
-          _yn('c_logbook', Icons.menu_book_rounded, c.logBookOk),
-          if (c.logBookOk.value == 'no') ...[
-            _sub(st('logbook_remark')),
-            BigChoiceGrid<String>(
-              options: [
-                BigOption('Not provided by driver', st('remark_not_provided')),
-                BigOption('Lost', st('remark_lost')),
-              ],
-              value: c.logBookRemark.value,
-              color: _color,
-              height: 64,
-              onChanged: (v) => _set(() => c.logBookRemark.value = v),
-            ),
-            const SizedBox(height: 14),
-          ],
+          // Sign-off question (moved from the truck checks), asked last like the web.
+          _yn('c_inspect', Icons.search_rounded, c.securityGuardInspect),
           _yn('c_fuelcard', Icons.credit_card_rounded, c.fuelCard),
           if (c.fuelCard.value == 'no') BigTextBox(label: st('fuelcard_remark'), controller: c.fuelCardRemarkController),
           BigTextBox(label: st('notes'), controller: c.descriptionController, maxLines: 3),
@@ -886,13 +956,6 @@ class _EntryWizardViewState extends State<EntryWizardView> {
         ),
         child: child,
       );
-
-  Future<void> _takeDamagePhoto() async {
-    try {
-      final shot = await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 80, maxWidth: 2000);
-      if (shot != null) c.addPhotos([File(shot.path)]);
-    } catch (_) {}
-  }
 
   // ---- review -----------------------------------------------------------------
 
@@ -953,7 +1016,11 @@ class _EntryWizardViewState extends State<EntryWizardView> {
       (st('c_key'), _yesNo(c.truckKeyAttached.value)),
       (st('c_mat'), _yesNo(c.truckMatt.value)),
       (st('c_logstand'), _yesNo(c.logBookStand.value)),
-      (st('c_inspect'), _yesNo(c.securityGuardInspect.value)),
+      (st('c_truck_logbook'), _yesNo(c.truckLogBook.value)),
+      (st('c_prepass'), _yesNo(c.prePass.value)),
+      (st('c_truck_paperwork'), _yesNo(c.truckPaperwork.value)),
+      (st('c_truck_alarm'), _yesNo(c.truckAlarm.value)),
+      if (c.needsTruckAlarmDetails) (st('truck_alarm_details'), c.truckAlarmDescriptionController.text),
     ]);
     final trailer = _reviewCard(
       WizardStep.trailer,
@@ -967,26 +1034,33 @@ class _EntryWizardViewState extends State<EntryWizardView> {
               if (c.isLoaded && c.loadType.value != null) (st('load_type'), st(c.loadType.value!)),
               if (c.isRefer) (st('set_temp'), c.setTempController.text),
               if (c.isRefer) (st('running_temp'), c.runningTempController.text),
+              if (c.trailerHasPlatePhoto) (st('plate_same_q'), _yesNo(c.plateMatch.value)),
+              if (c.isLoaded) (st('c_bol'), _yesNo(c.bol.value)),
+              if (c.isLoaded) (st('c_scale'), _yesNo(c.scale.value)),
               if (c.isLoaded) (st('c_seal'), _yesNo(c.seal.value)),
-              if (c.isLoaded) (st('c_alarm'), _yesNo(c.alartm.value)),
-              if (c.isEmptyTrailer) (st('c_loadlocks'), _yesNo(c.loadLocks.value)),
-              (st('c_spare'), _yesNo(c.spareTyre.value)),
+              if (c.asksTrailerAlarm) (st('c_alarm'), _yesNo(c.alartm.value)),
+              (st('c_logbook'), _yesNo(c.logBookOk.value)),
+              if (c.needsAlarmDetails) (st('alarm_details'), c.alarmDescriptionController.text),
+              if (c.asksLoadLocks) (st('c_loadlocks'), _yesNo(c.loadLocks.value)),
+              if (c.needsLoadLockCount) (st('load_lock_count'), c.loadLockCountController.text),
+              if (c.isEmptyTrailer) (st('c_spare'), _yesNo(c.spareTyre.value)),
+              if (c.isEmptyTrailer) (st('c_paperwork'), _yesNo(c.registration.value)),
               (st('c_fire'), _yesNo(c.fireExt.value)),
               (st('c_triangles'), _yesNo(c.warningTriangles.value)),
-              (st('c_damage'), _yesNo(c.damage.value)),
-              if (c.damage.value == 'yes') (st('damage_describe'), c.damageDescriptionController.text),
+              if (c.isEmptyTrailer) (st('c_damage'), _yesNo(c.damage.value)),
+              if (c.needsDamagePhoto) (st('damage_describe'), c.damageDescriptionController.text),
             ]
           : [(st('q_trailer'), st('trailer_no'))],
     );
     final driver = _reviewCard(WizardStep.driver, st('step_driver'), [
-      if (_hasTrailer == true && c.isLoaded) ...[
+      if (VehicleEntryFormController.showDeliverySchedule && _hasTrailer == true && c.isLoaded) ...[
         (st('delivery_address'), c.deliveryAddressController.text),
         (st('deliver_at'), c.deliverAt.value == null ? '—' : df.format(c.deliverAt.value!)),
         (st('departure_at'), c.departureAt.value == null ? '—' : df.format(c.departureAt.value!)),
       ],
-      (st('drivers'), c.drivers.where((d) => c.selectedDriverIds.contains(d.id)).map((d) => d.name ?? '').join(', ')),
-      (st('c_logbook'), _yesNo(c.logBookOk.value)),
+      (st('drivers'), c.drivers.where((d) => c.selectedDriverIds.contains(d.id)).map((d) => d.displayLabel).join(', ')),
       (st('c_fuelcard'), _yesNo(c.fuelCard.value)),
+      (st('c_inspect'), _yesNo(c.securityGuardInspect.value)),
     ]);
     final photos = Container(
       padding: const EdgeInsets.all(16),

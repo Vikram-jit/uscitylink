@@ -37,7 +37,7 @@ class DriverMultiSelectField extends StatelessWidget {
   Widget build(BuildContext context) {
     final selectedNames = drivers
         .where((d) => selectedIds.contains(d.id))
-        .map((d) => d.name ?? '')
+        .map((d) => d.displayLabel)
         .where((n) => n.isNotEmpty)
         .join(', ');
 
@@ -124,8 +124,7 @@ class _DriverPickerSheetState extends State<_DriverPickerSheet> {
   @override
   Widget build(BuildContext context) {
     final filtered = widget.drivers
-        .where((d) =>
-            (d.name ?? '').toLowerCase().contains(_query.toLowerCase()))
+        .where((d) => d.matches(_query))
         .toList();
 
     return FractionallySizedBox(
@@ -171,7 +170,7 @@ class _DriverPickerSheetState extends State<_DriverPickerSheet> {
                 child: TextField(
                   onChanged: (v) => setState(() => _query = v),
                   decoration: InputDecoration(
-                    hintText: 'Search drivers...',
+                    hintText: 'Name, driver #, phone or license',
                     hintStyle:
                         TextStyle(fontSize: 13.5, color: Colors.grey.shade500),
                     prefixIcon: Icon(Icons.search_rounded,
@@ -201,7 +200,7 @@ class _DriverPickerSheetState extends State<_DriverPickerSheet> {
                             controlAffinity: ListTileControlAffinity.leading,
                             activeColor: TColors.navyHeader,
                             contentPadding: EdgeInsets.zero,
-                            title: Text(driver.name ?? '',
+                            title: Text(driver.displayLabel,
                                 style: const TextStyle(
                                     fontSize: 14, fontWeight: FontWeight.w500)),
                             onChanged: (v) {
